@@ -1,0 +1,20 @@
+
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+*.env
+!.env.example
+
+# Uploaded files and payment proofs
+uploads/
+proof.png
+proof-test.png
+
+# Temporary scripts
+reset-farmer-password.js
+
+# Generated Prisma files
+/src/generated/prisma
