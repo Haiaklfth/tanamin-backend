@@ -1,31 +1,21 @@
-# 🌱 TANAMIN — Backend API
+# TANAMIN
 
-**TANAMIN** adalah aplikasi marketplace pertanian yang menghubungkan petani dengan konsumen. Platform ini bertujuan mempermudah petani dalam memasarkan hasil pertanian dan membantu konsumen mendapatkan produk pertanian secara online.
+Aplikasi marketplace pertanian B2C dan *contract farming* (Titip Tanam) dengan arsitektur REST API (Express.js, PostgreSQL, Prisma ORM) dan antarmuka web (React, Vite, Tailwind CSS).
 
-Repository ini berisi kode backend TANAMIN yang menangani autentikasi, manajemen pengguna, produk, stok, pemesanan, dan pembayaran.
+## Prasyarat
 
-## 🚀 Tech Stack
+- Node.js 18+
+- PostgreSQL
+- npm
 
-Teknologi yang digunakan dalam pengembangan backend TANAMIN:
-
-- **Runtime:** Node.js
-- **Backend Framework:** Express.js
-- **Database:** PostgreSQL
-- **ORM:** Prisma ORM
-- **Authentication:** JSON Web Token (JWT)
-- **Password Hashing:** bcryptjs
-- **API Testing:** Thunder Client
-
-## 📁 Project Structure
+## Struktur Proyek
 
 ```text
 tanamin-backend/
-│
 ├── prisma/
 │   ├── migrations/
 │   ├── create-admin.js
 │   └── schema.prisma
-│
 ├── src/
 │   ├── middleware/
 │   │   └── auth.js
@@ -33,223 +23,110 @@ tanamin-backend/
 │   ├── auth.js
 │   ├── prisma.js
 │   └── server.js
-│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   ├── .env.example
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
 ├── uploads/
-├── .env
-├── .gitignore
-├── nodemon.json
-├── package.json
-├── package-lock.json
-└── prisma.config.ts
+├── prisma.config.ts
+└── package.json
 ```
 
-## ⚙️ Main Features
+## 1. Instalasi Dependensi
 
-### 1. Authentication & Authorization
-- Registrasi akun CUSTOMER dan FARMER.
-- Login menggunakan email dan password.
-- Password disimpan menggunakan bcrypt hashing.
-- Autentikasi menggunakan JWT.
-- Pembatasan akses berdasarkan role pengguna.
-
-### 2. Farmer Management
-- Registrasi akun petani.
-- Persetujuan akun petani oleh admin.
-- Pengelolaan profil petani.
-
-### 3. Product Management
-- Petani dapat menambahkan produk.
-- Validasi akun petani sebelum menambahkan produk.
-- Admin dapat menyetujui atau menolak produk.
-- Menampilkan produk yang telah disetujui.
-
-### 4. Stock Management
-- Petani dapat memperbarui stok produknya secara langsung.
-- Validasi jumlah stok agar tidak negatif.
-- Petani hanya dapat memperbarui stok produk miliknya.
-- Admin dapat memantau stok produk seluruh petani.
-- Produk dengan stok habis tidak dapat dipesan.
-
-### 5. Order Management
-- Customer dapat membuat pesanan.
-- Sistem menghitung total transaksi.
-- Stok berkurang ketika pesanan berhasil dibuat.
-- Validasi ketersediaan stok sebelum pemesanan.
-- Customer dapat melihat riwayat pesanan.
-
-### 6. Payment Management
-- Customer dapat mengunggah bukti pembayaran.
-- Admin dapat melihat bukti pembayaran.
-- Admin dapat menyetujui atau menolak pembayaran.
-- Sistem menyimpan status dan alasan penolakan pembayaran.
-
-## 🛠️ Installation & Setup
-
-### Prerequisites
-
-Pastikan perangkat sudah memiliki:
-
-- Node.js
-- PostgreSQL
-- npm
-- Git
-
-### 1. Clone Repository
-
-```bash
-git clone https://github.com/Haiaklfth/tanamin-backend.git
-```
-
-Masuk ke folder project:
-
-```bash
-cd tanamin-backend
-```
-
-### 2. Install Dependencies
+Instal dependensi backend dan frontend:
 
 ```bash
 npm install
+npm --prefix frontend install
 ```
 
-### 3. Environment Configuration
+## 2. Konfigurasi Environment
 
-Buat file `.env` di folder utama project.
+### Backend (`.env`)
 
-Contoh konfigurasi:
+Buat file `.env` di root repositori:
 
 ```env
+PORT=3000
 DATABASE_URL="postgresql://USERNAME:PASSWORD@localhost:5432/tanamin_db?schema=public"
-
 JWT_SECRET="YOUR_SECRET_KEY"
-
 ADMIN_NAME="Administrator"
 ADMIN_EMAIL="admin@example.com"
 ADMIN_PASSWORD="YOUR_STRONG_PASSWORD"
 ```
 
-Sesuaikan konfigurasi database dengan PostgreSQL lokal masing-masing.
+### Frontend (`frontend/.env`)
 
-**Penting:** Jangan pernah mengunggah file `.env` atau membagikan kredensial database dan JWT secret ke repository publik.
+Salin `frontend/.env.example` menjadi `frontend/.env`:
 
-### 4. Database Migration
+```env
+VITE_API_URL=http://localhost:3000/api
+```
 
-Jalankan perintah berikut untuk menerapkan migration yang sudah tersedia:
+## 3. Migrasi Database & Akun Admin
+
+Terapkan migrasi Prisma dan hasilkan Prisma Client:
 
 ```bash
 npx prisma migrate deploy
-```
-
-Generate Prisma Client:
-
-```bash
 npx prisma generate
 ```
 
-### 5. Create Admin Account
-
-Untuk menyiapkan akun administrator:
+Buat akun administrator awal (memerlukan `ADMIN_NAME`, `ADMIN_EMAIL`, dan `ADMIN_PASSWORD` minimal 12 karakter di `.env`):
 
 ```bash
 node prisma/create-admin.js
 ```
 
-Pastikan konfigurasi `ADMIN_NAME`, `ADMIN_EMAIL`, dan `ADMIN_PASSWORD` sudah tersedia di `.env`.
+## 4. Menjalankan Aplikasi
 
-### 6. Run Development Server
+### Server Backend
 
 ```bash
 npm run dev
 ```
 
-Backend berjalan pada:
+Backend berjalan di `http://localhost:3000`.
 
-```text
-http://localhost:3000
-```
-
-## 🔗 API Endpoints
-
-Berikut beberapa endpoint utama backend TANAMIN:
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/health` | Memeriksa status server |
-| GET | `/api/db-check` | Memeriksa koneksi database |
-| POST | `/api/auth/register` | Registrasi pengguna |
-| POST | `/api/auth/login` | Login pengguna |
-| GET | `/api/products` | Menampilkan produk |
-| GET | `/api/products/:id` | Detail produk |
-| POST | `/api/products` | Menambahkan produk |
-| POST | `/api/orders` | Membuat pesanan |
-| GET | `/api/orders/my-orders` | Riwayat pesanan |
-| POST | `/api/orders/:orderId/payment` | Mengunggah bukti pembayaran |
-| PATCH | `/api/farmer/products/:id/stock` | Memperbarui stok produk |
-| GET | `/api/admin/products/stock` | Monitoring stok produk |
-
-*Catatan: Akses endpoint tertentu memerlukan autentikasi JWT dan role yang sesuai.*
-
-## 👥 User Roles
-
-TANAMIN memiliki tiga jenis role pengguna:
-
-| Role | Description |
-|---|---|
-| CUSTOMER | Melihat produk, melakukan pemesanan, dan mengunggah bukti pembayaran |
-| FARMER | Mengelola produk dan memperbarui stok |
-| ADMIN | Mengelola persetujuan petani, produk, pembayaran, dan monitoring stok |
-
-## 🧪 API Testing
-
-Pengujian API dilakukan menggunakan **Thunder Client**.
-
-Pengujian mencakup:
-
-- Registrasi dan login pengguna.
-- Validasi autentikasi dan role.
-- Persetujuan akun petani.
-- Manajemen dan persetujuan produk.
-- Pembaruan serta monitoring stok.
-- Pembuatan pesanan.
-- Pengurangan stok otomatis.
-- Upload dan verifikasi pembayaran.
-
-## 🤝 Collaboration
-
-Project ini dikembangkan secara kolaboratif menggunakan Git dan GitHub.
-
-Untuk berkontribusi:
-
-1. Clone repository.
-2. Buat branch baru untuk perubahan yang dikerjakan.
-3. Lakukan perubahan kode.
-4. Commit perubahan.
-5. Push branch ke GitHub.
-6. Buat Pull Request untuk proses review.
-
-Contoh:
+### Server Frontend
 
 ```bash
-git checkout -b feature/nama-fitur
-git add .
-git commit -m "feat: add new feature"
-git push origin feature/nama-fitur
+npm --prefix frontend run dev
 ```
 
-## 🔒 Security Notes
+Frontend berjalan di `http://localhost:5173`.
 
-- Jangan mengunggah `.env`.
-- Jangan membagikan JWT secret.
-- Jangan mengunggah bukti pembayaran atau file pribadi pengguna.
-- Gunakan password yang kuat.
-- Pastikan setiap endpoint memiliki validasi autentikasi dan otorisasi yang sesuai.
+### Build Produksi Frontend
 
-## 📌 Project Status
+```bash
+npm --prefix frontend run build
+```
 
-TANAMIN merupakan project pengembangan marketplace pertanian yang backend-nya dibangun menggunakan Node.js, Express.js, PostgreSQL, dan Prisma ORM.
+## Endpoint API Utama
 
-Pengembangan fitur frontend dan integrasi sistem dilakukan secara bertahap.
-
----
-
-**TANAMIN — Connecting Farmers to Consumers 🌱**
+| Method | Endpoint | Akses |
+|---|---|---|
+| GET | `/api/health` | Publik |
+| GET | `/api/db-check` | Publik |
+| POST | `/api/auth/register` | Publik |
+| POST | `/api/auth/login` | Publik |
+| GET | `/api/auth/me` | Terautentikasi |
+| GET | `/api/products` | Publik |
+| GET | `/api/products/:id` | Publik |
+| POST | `/api/products` | `FARMER` |
+| PATCH | `/api/farmer/products/:id/stock` | `FARMER` |
+| POST | `/api/orders` | `CUSTOMER` |
+| GET | `/api/orders/my-orders` | `CUSTOMER` |
+| POST | `/api/orders/:orderId/payment` | `CUSTOMER` |
+| GET | `/api/admin/farmers/pending` | `ADMIN` |
+| PATCH | `/api/admin/farmers/:id/status` | `ADMIN` |
+| GET | `/api/admin/products/pending` | `ADMIN` |
+| PATCH | `/api/admin/products/:id/status` | `ADMIN` |
+| GET | `/api/admin/products/stock` | `ADMIN` |
+| GET | `/api/admin/payments/pending` | `ADMIN` |
+| GET | `/api/admin/payments/:id/proof` | `ADMIN` |
+| PATCH | `/api/admin/payments/:id/status` | `ADMIN` |

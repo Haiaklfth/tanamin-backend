@@ -3,7 +3,6 @@ import jwt from "jsonwebtoken";
 export function authenticateToken(req, res, next) {
   const authHeader = req.headers.authorization;
 
-  // Token harus dikirim melalui header Authorization
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return res.status(401).json({
       status: "ERROR",

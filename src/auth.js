@@ -5,7 +5,6 @@ import prisma from "./prisma.js";
 
 const router = express.Router();
 
-// REGISTER
 router.post("/register", async (req, res) => {
   try {
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
@@ -134,10 +133,9 @@ router.post("/register", async (req, res) => {
   }
 });
 
-// LOGIN
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
@@ -163,6 +161,23 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({
         status: "ERROR",
         message: "Email atau password salah",
+      });
+    }
+
+    if (
+      typeof role === "string" &&
+      ["CUSTOMER", "FARMER"].includes(role) &&
+      user.role !== "ADMIN" &&
+      user.role !== role
+    ) {
+      return res.status(403).json({
+        status: "ERROR",
+        code: "ROLE_MISMATCH",
+        actualRole: user.role,
+        message:
+          role === "CUSTOMER"
+            ? 'Akun ini terdaftar sebagai Petani / Mitra. Silakan masuk melalui tab "Petani / Mitra".'
+            : 'Akun ini terdaftar sebagai Pembeli. Silakan masuk melalui tab "Pembeli".',
       });
     }
 

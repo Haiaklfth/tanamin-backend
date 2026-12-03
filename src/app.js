@@ -10,10 +10,6 @@ import crypto from "crypto";
 
 const app = express();
 
-// ========================
-// PAYMENT: UPLOAD CONFIG
-// ========================
-
 const uploadDir = path.join(process.cwd(), "uploads", "payment-proofs");
 
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -31,7 +27,7 @@ const storage = multer.diskStorage({
 const uploadPaymentProof = multer({
   storage,
   limits: {
-    fileSize: 5 * 1024 * 1024, // Maksimal 5 MB
+    fileSize: 5 * 1024 * 1024,
     files: 1,
   },
   fileFilter: (req, file, cb) => {
@@ -119,10 +115,6 @@ app.use(express.json());
 
 app.use("/api/auth", authRouter);
 
-// ========================
-// PUBLIC: BASIC ENDPOINTS
-// ========================
-
 app.get("/", (req, res) => {
   res.json({
     message: "Welcome to TANAMIN API!",
@@ -155,10 +147,6 @@ app.get("/api/db-check", async (req, res) => {
     });
   }
 });
-
-// ========================
-// PUBLIC: APPROVED PRODUCTS
-// ========================
 
 app.get("/api/products", async (req, res) => {
   try {
@@ -212,10 +200,6 @@ app.get("/api/products/:id", async (req, res) => {
   }
 });
 
-// ========================
-// FARMER: ADD PRODUCT
-// ========================
-
 app.post(
   "/api/products",
   authenticateToken,
@@ -225,7 +209,6 @@ app.post(
       const { name, description, price, stock, type, estimatedHarvest } =
         req.body;
 
-      // Validasi data wajib
       if (
         typeof name !== "string" ||
         !name.trim() ||
@@ -243,7 +226,6 @@ app.post(
         });
       }
 
-      // Validasi harga
       const numericPrice = Number(price);
 
       if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
@@ -253,7 +235,6 @@ app.post(
         });
       }
 
-      // Validasi stok
       const numericStock = Number(stock);
 
       if (
@@ -268,7 +249,6 @@ app.post(
         });
       }
 
-      // Validasi tipe produk
       if (!["READY_STOCK", "PRE_ORDER"].includes(type)) {
         return res.status(400).json({
           status: "ERROR",
@@ -276,7 +256,6 @@ app.post(
         });
       }
 
-      // Validasi tanggal panen jika diisi
       let harvestDate = null;
 
       if (
@@ -294,8 +273,6 @@ app.post(
         }
       }
 
-      // Cari profil petani berdasarkan akun yang login
-      // Bukan berdasarkan farmerId dari request
       const farmer = await prisma.farmerProfile.findUnique({
         where: { userId: req.user.userId },
       });
@@ -307,7 +284,6 @@ app.post(
         });
       }
 
-      // Hanya petani yang disetujui admin yang boleh menambahkan produk
       if (farmer.status !== "APPROVED") {
         return res.status(403).json({
           status: "ERROR",
@@ -315,7 +291,6 @@ app.post(
         });
       }
 
-      // Buat produk dengan ID profil petani yang sudah diverifikasi
       const product = await prisma.product.create({
         data: {
           farmerId: farmer.id,
@@ -343,10 +318,6 @@ app.post(
     }
   },
 );
-
-// ========================
-// FARMER: UPDATE PRODUCT STOCK
-// ========================
 
 app.patch(
   "/api/farmer/products/:id/stock",
@@ -417,10 +388,6 @@ app.patch(
   },
 );
 
-// ========================
-// AUTH: CURRENT USER
-// ========================
-
 app.get("/api/auth/me", authenticateToken, (req, res) => {
   return res.json({
     status: "OK",
@@ -431,10 +398,6 @@ app.get("/api/auth/me", authenticateToken, (req, res) => {
     },
   });
 });
-
-// ========================
-// ADMIN: ACCESS TEST
-// ========================
 
 app.get(
   "/api/admin/test",
@@ -447,10 +410,6 @@ app.get(
     });
   },
 );
-
-// ========================
-// ADMIN: PENDING FARMERS
-// ========================
 
 app.get(
   "/api/admin/farmers/pending",
@@ -492,10 +451,6 @@ app.get(
     }
   },
 );
-
-// ========================
-// ADMIN: APPROVE / REJECT FARMER
-// ========================
 
 app.patch(
   "/api/admin/farmers/:id/status",
@@ -583,10 +538,6 @@ app.patch(
   },
 );
 
-// ========================
-// ADMIN: PENDING PRODUCTS
-// ========================
-
 app.get(
   "/api/admin/products/pending",
   authenticateToken,
@@ -622,10 +573,6 @@ app.get(
     }
   },
 );
-
-// ========================
-// ADMIN: MONITOR PRODUCT STOCK
-// ========================
 
 app.get(
   "/api/admin/products/stock",
@@ -670,10 +617,6 @@ app.get(
     }
   },
 );
-
-/* ========================
-   ADMIN: PENDING PAYMENTS
-======================== */
 
 app.get(
   "/api/admin/payments/pending",
@@ -930,10 +873,6 @@ app.patch(
   },
 );
 
-// ========================
-// ADMIN: APPROVE / REJECT PRODUCT
-// ========================
-
 app.patch(
   "/api/admin/products/:id/status",
   authenticateToken,
@@ -1014,10 +953,6 @@ app.patch(
   },
 );
 
-// ========================
-// CUSTOMER: CREATE ORDER
-// ========================
-
 app.post(
   "/api/orders",
   authenticateToken,
@@ -1033,7 +968,6 @@ app.post(
         });
       }
 
-      // Validasi item pesanan
       const productIds = new Set();
 
       for (const item of items) {
@@ -1080,7 +1014,6 @@ app.post(
             throw error;
           }
 
-          // Kurangi stok hanya jika stok masih mencukupi.
           const stockUpdate = await tx.product.updateMany({
             where: {
               id: product.id,
@@ -1159,7 +1092,6 @@ app.post(
   },
 );
 
-/* CUSTOMER: Melihat riwayat pesanan sendiri */
 app.get(
   "/api/orders/my-orders",
   authenticateToken,
@@ -1213,10 +1145,6 @@ app.get(
     }
   },
 );
-
-// ========================
-// CUSTOMER: UPLOAD PAYMENT PROOF
-// ========================
 
 app.post(
   "/api/orders/:orderId/payment",
@@ -1305,7 +1233,6 @@ app.post(
       }
 
       const { payment, previousProofPath } = await prisma.$transaction(async (tx) => {
-        // Lock the payment row so an admin decision and an upload are serialized.
         const lockedPayments = await tx.$queryRaw`
           SELECT "id", "status", "proofImagePath"
           FROM "Payment"

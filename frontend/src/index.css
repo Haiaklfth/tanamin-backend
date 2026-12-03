@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme {
+  --color-tanamin-primary: #1E4D2B;
+  --color-tanamin-hover: #163A20;
+  --color-tanamin-cream: #F7F4EE;
+  --color-tanamin-soft: #EBF2EC;
+  --color-tanamin-accent: #E8F0EA;
+  --color-tanamin-card: #FFFFFF;
+  --color-tanamin-border: #E6E1D6;
+  --color-tanamin-ink: #18221B;
+  --color-tanamin-muted: #5A655D;
+
+  --font-display: "Bricolage Grotesque", sans-serif;
+  --font-sans: "DM Sans", sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #F7F4EE;
+    color: #18221B;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--font-sans);
+    background-color: #F7F4EE;
+    color: #18221B;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+}
