@@ -336,25 +336,34 @@ export default function CatalogPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] px-6 py-9 text-white shadow-xs sm:px-10">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#EBF2EC]">
-          {isFarmersTab ? (
-            <Users className="h-3.5 w-3.5" />
-          ) : activeType === 'PRE_ORDER' ? (
-            <Sprout className="h-3.5 w-3.5" />
-          ) : (
-            <PackageCheck className="h-3.5 w-3.5" />
-          )}
-          {isFarmersTab
-            ? 'Mitra Petani Aktif & Terverifikasi TANAMIN'
-            : 'Komoditas Terverifikasi Admin TANAMIN'}
-        </span>
-        <h1 className="font-display mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
-          {pageHeading}
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#EBF2EC]/90 sm:text-base">
-          {pageSubtitle}
-        </p>
+      <div className="relative isolate overflow-hidden rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] px-6 py-9 text-white shadow-xs sm:px-10">
+        <img
+          src="/images/hero-farmer.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full object-cover object-[82%_center] sm:object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#163A20]/95 via-[#1E4D2B]/82 to-[#1E4D2B]/60" />
+        <div className="relative z-10">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#EBF2EC]">
+            {isFarmersTab ? (
+              <Users className="h-3.5 w-3.5" />
+            ) : activeType === 'PRE_ORDER' ? (
+              <Sprout className="h-3.5 w-3.5" />
+            ) : (
+              <PackageCheck className="h-3.5 w-3.5" />
+            )}
+            {isFarmersTab
+              ? 'Mitra Petani Aktif & Terverifikasi TANAMIN'
+              : 'Komoditas Terverifikasi Admin TANAMIN'}
+          </span>
+          <h1 className="font-display mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
+            {pageHeading}
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#EBF2EC]/90 sm:text-base">
+            {pageSubtitle}
+          </p>
+        </div>
       </div>
 
       <div className="mt-7 rounded-2xl border border-[#E6E1D6] bg-white p-4 shadow-xs sm:p-5">

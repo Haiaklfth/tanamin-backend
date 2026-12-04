@@ -13,6 +13,8 @@ import { enqueuePayoutFromCompletedOrder } from './adminHelpers';
 
 const CROP_PROGRESS_STORAGE_KEY = 'tanamin_crop_progress';
 const CROP_PROGRESS_UPDATED_EVENT = 'tanamin-crop-progress-updated';
+export const DELIVERY_TRACKING_STORAGE_KEY = 'tanamin_delivery_tracking';
+export const DELIVERY_TRACKING_UPDATED_EVENT = 'tanamin-delivery-tracking-updated';
 
 function archiveCompletedCycleProgressLogs({
   orderId = null,
@@ -170,6 +172,103 @@ export function buildSelfPickupAddress(farmLocation = {}, fallback = {}) {
   return `Self-Pickup di Kebun: ${farmName} - ${pickupAddress}`;
 }
 
+export function formatOrderShipping({
+  method = 'PICKUP',
+  address = '',
+  landmark = '',
+  mapsUrl = '',
+  latitude = '',
+  longitude = '',
+  note = '',
+  farmLocationText = '',
+} = {}) {
+  const resolvedMapsUrl = mapsUrl || (latitude && longitude
+    ? `https://www.google.com/maps?q=${latitude},${longitude}`
+    : '');
+  if (method === 'DELIVERY') {
+    return [
+      '[DELIVERY]',
+      `Alamat: ${address || '-'}`,
+      landmark ? `Patokan: ${landmark}` : '',
+      resolvedMapsUrl ? `Maps: ${resolvedMapsUrl}` : '',
+      latitude && longitude ? `Koordinat: ${latitude}, ${longitude}` : '',
+      note ? `Catatan: ${note}` : '',
+    ].filter(Boolean).join(' | ');
+  }
+  return [
+    '[SELF-PICKUP]',
+    `Lokasi kebun: ${farmLocationText || address || 'Lokasi kebun petani'}`,
+    note ? `Catatan: ${note}` : '',
+  ].filter(Boolean).join(' | ');
+}
+
+export function parseOrderShipping(shippingAddress = '') {
+  const rawText = String(shippingAddress || '').trim();
+  const method = rawText.startsWith('[DELIVERY]') ? 'DELIVERY' : 'PICKUP';
+  const fields = {};
+  rawText.replace(/^\[(?:DELIVERY|SELF-PICKUP)\]\s*/, '').split(/\s*\|\s*/).forEach((part) => {
+    const separator = part.indexOf(':');
+    if (separator < 0) return;
+    const key = part.slice(0, separator).trim().toLowerCase();
+    fields[key] = part.slice(separator + 1).trim();
+  });
+  const address = method === 'DELIVERY'
+    ? (fields.alamat || '')
+    : (fields['lokasi kebun'] || rawText.replace(/^\[SELF-PICKUP\]\s*/, ''));
+  const coordinates = fields.koordinat?.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  const mapCoordinates = !coordinates && fields.maps
+    ? fields.maps.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)|[?&](?:q|query)=(-?\d+(?:\.\d+)?)(?:%2C|,)\s*(-?\d+(?:\.\d+)?)/i)
+    : null;
+  return {
+    method,
+    address,
+    landmark: fields.patokan || '',
+    mapsUrl: fields.maps || '',
+    latitude: coordinates?.[1] || mapCoordinates?.[1] || mapCoordinates?.[3] || '',
+    longitude: coordinates?.[2] || mapCoordinates?.[2] || mapCoordinates?.[4] || '',
+    note: fields.catatan || '',
+    rawText,
+  };
+}
+
+function readDeliveryTrackingMap() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DELIVERY_TRACKING_STORAGE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getDeliveryTracking(orderId) {
+  if (!orderId) return null;
+  return readDeliveryTrackingMap()[String(orderId)] || null;
+}
+
+export function saveDeliveryTracking(orderId, data = {}) {
+  if (!orderId) return null;
+  const stage = ['PREPARING', 'ON_THE_WAY', 'ARRIVED'].includes(data.stage)
+    ? data.stage
+    : 'PREPARING';
+  const record = {
+    stage,
+    courierInfo: String(data.courierInfo || '').trim(),
+    estimatedArrival: String(data.estimatedArrival || '').trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  const all = readDeliveryTrackingMap();
+  all[String(orderId)] = record;
+  try {
+    localStorage.setItem(DELIVERY_TRACKING_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DELIVERY_TRACKING_UPDATED_EVENT, { detail: { orderId: String(orderId), data: record } }));
+    window.dispatchEvent(new CustomEvent(ORDER_SYNC_UPDATED_EVENT));
+  }
+  return record;
+}
+
 export function registerCheckoutOrder(orderId, payload = {}) {
   if (!orderId) return null;
 
@@ -185,6 +284,7 @@ export function registerCheckoutOrder(orderId, payload = {}) {
     }) ||
     null;
 
+  const deliveryMethod = payload.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP';
   const formattedPickupAddress =
     payload.shippingAddress?.trim() ||
     buildSelfPickupAddress(resolvedLocation, {
@@ -193,7 +293,7 @@ export function registerCheckoutOrder(orderId, payload = {}) {
 
   return upsertSyncedOrder(orderId, {
     ...payload,
-    deliveryMethod: 'PICKUP',
+    deliveryMethod,
     shippingAddress: formattedPickupAddress,
     pickupSchedule: String(payload.pickupSchedule || '').trim(),
     pickupLocation: resolvedLocation,
@@ -302,6 +402,8 @@ function buildOrderPayloadFromAdminPayment(payment, farmerMeta = {}) {
     farmerEmail: resolvedFarmerEmail,
     farmerName: resolvedFarmerName,
     farmName: resolvedFarmName,
+    deliveryMethod: order.fulfillmentMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+    shippingAddress: order.shippingAddress || '',
     pickupLocation: farmLocation || null,
   };
 }
@@ -422,7 +524,8 @@ export function getFarmerVerifiedOrders(user, profile = null) {
       customerName: entry.recipientName || 'Pembeli TANAMIN',
       customerPhone: entry.whatsapp || '',
       totalAmount: Number(entry.totalAmount || 0),
-      deliveryMethod: 'PICKUP',
+      deliveryMethod: entry.deliveryMethod || 'PICKUP',
+      shippingAddress: entry.shippingAddress || '',
       pickupSchedule: entry.pickupSchedule || '',
       notes: entry.notes || '',
       paymentStatus: PAYMENT_STATUS.APPROVED,

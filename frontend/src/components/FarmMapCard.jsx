@@ -24,6 +24,9 @@ export default function FarmMapCard({
   title = 'Lokasi Kebun & Titik Pengambilan Panen',
   value = {},
   farmName = '',
+  searchContext = '',
+  locationType = 'farm',
+  description = '',
   onChange,
 }) {
   const [searchingAddress, setSearchingAddress] = useState(false);
@@ -31,10 +34,13 @@ export default function FarmMapCard({
   const [pickerFeedback, setPickerFeedback] = useState(null);
 
   if (mode === 'picker') {
+    const isPersonalAddress = locationType === 'address';
+    const locationLabel = isPersonalAddress ? 'domisili' : 'kebun';
     const address = value.address ?? '';
     const latitude = value.latitude ?? '';
     const longitude = value.longitude ?? '';
     const mapsUrl = value.mapsUrl ?? '';
+    const landmark = value.landmark ?? '';
     const pickupNotes = value.pickupNotes ?? '';
 
     const updateFields = (patch) => {
@@ -43,17 +49,21 @@ export default function FarmMapCard({
         latitude,
         longitude,
         mapsUrl,
+        landmark,
         pickupNotes,
         ...patch,
       });
     };
 
     const handleSearchOnMap = async () => {
-      const queryText = [address, farmName].filter(Boolean).join(', ').trim();
+      const queryText = [address, searchContext, farmName]
+        .filter(Boolean)
+        .join(', ')
+        .trim();
       if (!queryText) {
         setPickerFeedback({
           tone: 'error',
-          text: 'Isi alamat kebun terlebih dahulu sebelum mencari di peta.',
+          text: 'Isi alamat terlebih dahulu sebelum mencari di peta.',
         });
         return;
       }
@@ -128,14 +138,14 @@ export default function FarmMapCard({
           updateFields({ latitude: lat, longitude: lng });
           setPickerFeedback({
             tone: 'success',
-            text: `Titik GPS kebun berhasil ditandai (${lat}, ${lng}).`,
+            text: `Titik GPS ${locationLabel} berhasil ditandai (${lat}, ${lng}).`,
           });
           setLocatingGps(false);
         },
         (geoError) => {
           const reason =
             geoError.code === 1
-              ? 'Izin lokasi ditolak browser. Aktifkan izin lokasi atau tempel link Google Maps kebun Anda.'
+              ? 'Izin lokasi ditolak browser. Aktifkan izin lokasi atau tempel link Google Maps.'
               : 'Gagal membaca koordinat GPS saat ini. Coba lagi atau gunakan Cari di Peta.';
           setPickerFeedback({ tone: 'error', text: reason });
           setLocatingGps(false);
@@ -179,8 +189,10 @@ export default function FarmMapCard({
               {title}
             </h3>
             <p className="mt-0.5 text-xs text-[#5A655D]">
-              Tandai titik kebun agar Admin dan Pembeli dapat memverifikasi
-              lokasi serta menavigasi pengambilan hasil panen.
+              {description ||
+                (isPersonalAddress
+                  ? 'Tandai titik domisili agar lokasi alamat Anda tersimpan dengan akurat.'
+                  : 'Tandai titik kebun agar Admin dan Pembeli dapat memverifikasi lokasi serta menavigasi pengambilan hasil panen.')}
             </p>
           </div>
         </div>
@@ -220,7 +232,9 @@ export default function FarmMapCard({
         <div>
           <label className="flex items-center gap-1.5 text-xs font-semibold text-[#5A655D]">
             <Link2 className="h-3.5 w-3.5 text-[#1E4D2B]" />
-            Tempel Link Google Maps Kebun (Opsional — otomatis ekstrak koordinat)
+            {isPersonalAddress
+              ? 'Tempel Link Google Maps (Opsional — otomatis ekstrak koordinat)'
+              : 'Tempel Link Google Maps Kebun (Opsional — otomatis ekstrak koordinat)'}
           </label>
           <input
             type="text"
@@ -262,7 +276,9 @@ export default function FarmMapCard({
 
         <div>
           <label className="block text-xs font-semibold text-[#5A655D]">
-            Patokan Lokasi / Catatan Pengambilan Panen (Opsional)
+            {isPersonalAddress
+              ? 'Patokan Lokasi / Catatan Tambahan (Opsional)'
+              : 'Patokan Lokasi / Catatan Pengambilan Panen (Opsional)'}
           </label>
           <input
             type="text"
@@ -296,7 +312,7 @@ export default function FarmMapCard({
         {embedUrl ? (
           <div className="overflow-hidden rounded-2xl border border-[#E6E1D6] bg-white">
             <iframe
-              title={`Pratinjau Google Maps ${farmName || 'Kebun'}`}
+              title={`Pratinjau Google Maps ${farmName || (isPersonalAddress ? 'Domisili' : 'Kebun')}`}
               src={embedUrl}
               loading="lazy"
               referrerPolicy="no-referrer-when-downgrade"
@@ -326,8 +342,9 @@ export default function FarmMapCard({
               Pratinjau Peta Google Maps
             </p>
             <p className="mt-0.5 max-w-sm text-[11px] text-[#5A655D]">
-              Isi lokasi kebun lalu klik <strong>Cari di Peta</strong>, gunakan
-              tombol GPS, atau tempel link Google Maps untuk melihat titik pin.
+              Isi alamat {locationLabel} lalu klik <strong>Cari di Peta</strong>,
+              gunakan tombol GPS, atau tempel link Google Maps untuk melihat
+              titik pin.
             </p>
           </div>
         )}

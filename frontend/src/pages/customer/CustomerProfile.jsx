@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import FarmMapCard from '../../components/FarmMapCard';
 import {
   COMPLETED_ORDERS_STORAGE_KEY,
   REVIEWS_STORAGE_KEY,
@@ -447,6 +448,7 @@ export default function CustomerProfile() {
     const saved = saveCustomerProfile(user.id, {
       fullName: trimmedName,
       phone: phoneClean,
+      mapLocation: form.mapLocation,
       city: form.city.trim(),
       defaultNotes: form.defaultNotes.trim(),
       avatarDataUrl: form.avatarDataUrl,
@@ -682,17 +684,15 @@ export default function CustomerProfile() {
                 Informasi Pribadi &amp; Kontak Koordinasi
               </h2>
               <p className="mt-0.5 text-xs text-[#5A655D]">
-                Data ini terisi otomatis di halaman Checkout untuk memudahkan
-                koordinasi jadwal ambil panen langsung di kebun petani.
+                Kontak terisi otomatis di Checkout. Tambahkan titik alamat
+                domisili melalui peta di bawah.
               </p>
 
               <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
                 <p className="leading-relaxed">
-                  Seluruh transaksi di TANAMIN menggunakan skema{' '}
-                  <strong>Ambil Langsung di Kebun Petani (Self-Pickup)</strong>{' '}
-                  dengan panduan rute Google Maps, sehingga tidak memerlukan
-                  alamat pengiriman.
+                  Alamat domisili, patokan, serta titik Google Maps yang disimpan di sini akan terisi otomatis saat Anda memilih metode{' '}
+                  <strong>Antar ke Alamat</strong> pada halaman Checkout.
                 </p>
               </div>
 
@@ -786,6 +786,67 @@ export default function CustomerProfile() {
                     onChange={handleFieldChange}
                     placeholder="Contoh: Kota Bogor, Jawa Barat"
                     className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/55 px-4 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="customer-address"
+                    className="block text-sm font-semibold text-[#5A655D]"
+                  >
+                    Alamat Domisili (Opsional)
+                  </label>
+                  <input
+                    id="customer-address"
+                    type="text"
+                    value={form.mapLocation.address}
+                    onChange={(event) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        mapLocation: {
+                          ...prev.mapLocation,
+                          address: event.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="Contoh: Jl. Melati No. 12, Sukamaju"
+                    className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/55 px-4 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="customer-landmark"
+                    className="block text-sm font-semibold text-[#5A655D]"
+                  >
+                    Patokan Lokasi (Opsional)
+                  </label>
+                  <input
+                    id="customer-landmark"
+                    type="text"
+                    value={form.mapLocation.landmark || ''}
+                    onChange={(event) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        mapLocation: { ...prev.mapLocation, landmark: event.target.value },
+                      }))
+                    }
+                    placeholder="Contoh: pager ijo, dekat masjid"
+                    className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/55 px-4 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <FarmMapCard
+                    mode="picker"
+                    locationType="address"
+                    title="Tandai Titik Alamat Domisili di Google Maps"
+                    description="Tandai titik domisili agar alamat Anda tersimpan dengan akurat di profil."
+                    searchContext={form.city}
+                    value={form.mapLocation}
+                    onChange={(mapLocation) =>
+                      setForm((prev) => ({ ...prev, mapLocation }))
+                    }
                   />
                 </div>
 

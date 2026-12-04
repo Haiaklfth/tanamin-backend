@@ -231,7 +231,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link
-                  to="/#tentang-kami"
+                  to="/syarat-ketentuan"
                   className="text-[#636B62] transition-colors hover:text-[#2F4231]"
                 >
                   Syarat &amp; Ketentuan
@@ -239,7 +239,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link
-                  to="/#dampak"
+                  to="/kebijakan-privasi"
                   className="text-[#636B62] transition-colors hover:text-[#2F4231]"
                 >
                   Kebijakan Privasi
@@ -254,12 +254,12 @@ export default function Footer() {
             Copyright © 2026 Tanamin. All Rights Reserved.
           </p>
           <div className="flex items-center gap-3">
-            <Link to="/#tentang-kami" className="hover:text-[#2F4231]">
-              Terms
+            <Link to="/syarat-ketentuan" className="hover:text-[#2F4231]">
+              Syarat &amp; Ketentuan
             </Link>
             <span aria-hidden="true">|</span>
-            <Link to="/#cara-kerja" className="hover:text-[#2F4231]">
-              Rules
+            <Link to="/kebijakan-privasi" className="hover:text-[#2F4231]">
+              Kebijakan Privasi
             </Link>
           </div>
         </div>

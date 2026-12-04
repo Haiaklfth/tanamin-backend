@@ -32,6 +32,7 @@ import {
   loadFarmerProfile,
   saveCropProgressLog,
 } from '../../utils/farmerHelpers';
+import FarmerDeliveryControls from '../../components/FarmerDeliveryControls';
 import {
   MEDIA_UPDATED_EVENT,
   compressImageToDataUrl,
@@ -52,6 +53,7 @@ import {
   getFarmerVerifiedOrders,
   markPreOrderOrdersReadyByFarmer,
   matchVerifiedOrdersForProduct,
+  parseOrderShipping,
 } from '../../utils/orderSync';
 import {
   WA_TEMPLATE_TYPES,
@@ -974,6 +976,9 @@ export default function FarmerProgress() {
                       </p>
                       <div className="mt-2.5 space-y-2.5">
                         {project.activeOrders.map((order) => {
+                          const shippingInfo = parseOrderShipping(order.shippingAddress);
+                          const isDelivery = order.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
+                          const destinationMapUrl = shippingInfo.mapsUrl || (shippingInfo.latitude && shippingInfo.longitude ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}` : '');
                           const rowBadge =
                             ORDER_ROW_BADGE[order.orderStatus] ||
                             ORDER_ROW_BADGE[ORDER_STATUS.PERLU_DIPROSES];
@@ -983,7 +988,7 @@ export default function FarmerProgress() {
                           });
                           const waHref = buildWhatsAppUrl({
                             phone: customerPhone,
-                            type: WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
+                            type: isDelivery ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
                             payload: {
                               buyerName: order.customerName || 'Pembeli',
                               farmerName:
@@ -1016,12 +1021,20 @@ export default function FarmerProgress() {
                                   <span className="rounded-full bg-[#EBF2EC] px-2 py-0.5 font-bold text-[#1E4D2B] tabular-nums">
                                     {order.quantity} Slot
                                   </span>
+                                  <span className="rounded-full border border-[#1E4D2B]/20 bg-white px-2 py-0.5 font-bold text-[#1E4D2B]">{isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${rowBadge.className}`}
                                   >
                                     {rowBadge.label}
                                   </span>
                                 </div>
+                                {isDelivery && (
+                                  <div className="text-[11px] text-[#5A655D]">
+                                    <p><strong className="text-[#18221B]">Alamat:</strong> {shippingInfo.address || 'Tidak tersedia'}</p>
+                                    {shippingInfo.landmark && <p>Patokan: {shippingInfo.landmark}</p>}
+                                    {destinationMapUrl && <a href={destinationMapUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-[#1E4D2B] underline">Buka Pin Alamat Pembeli (Maps)</a>}
+                                  </div>
+                                )}
                                 {order.pickupSchedule && (
                                   <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5A655D] tabular-nums">
                                     <Calendar className="h-3 w-3 text-[#1E4D2B]" />
@@ -1037,6 +1050,7 @@ export default function FarmerProgress() {
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                                {isDelivery && order.paymentStatus === PAYMENT_STATUS.APPROVED && <FarmerDeliveryControls orderId={order.id} onSaved={showToast} />}
                                 {order.orderStatus ===
                                 ORDER_STATUS.SIAP_DIAMBIL ? (
                                   <button

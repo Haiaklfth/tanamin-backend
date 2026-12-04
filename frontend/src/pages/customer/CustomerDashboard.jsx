@@ -9,6 +9,7 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
+  Navigation,
   Package,
   PackageCheck,
   RefreshCw,
@@ -20,6 +21,7 @@ import api, { getApiErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import PhotoPlaceholder from '../../components/PhotoPlaceholder';
 import FarmMapCard from '../../components/FarmMapCard';
+import DeliveryTracker from '../../components/DeliveryTracker';
 import {
   COMPLETED_ORDERS_STORAGE_KEY,
   formatHarvestDate,
@@ -51,6 +53,7 @@ import {
   GLOBAL_PRODUCT_FARMERS_KEY,
   LOCATION_UPDATED_EVENT,
   SYNCED_ORDERS_KEY,
+  buildGoogleMapsDirectionsUrl,
   getFarmLocation,
 } from '../../utils/locationSync';
 import {
@@ -58,6 +61,8 @@ import {
   ORDER_SYNC_UPDATED_EVENT,
   PAYMENT_STATUS,
   getSyncedOrder,
+  getDeliveryTracking,
+  parseOrderShipping,
   resolveBuyerOrderState,
 } from '../../utils/orderSync';
 
@@ -229,6 +234,7 @@ export default function CustomerDashboard() {
       if (order.status === 'CANCELLED' || order.status === 'COMPLETED') return;
 
       const syncedMeta = getSyncedOrder(order.id);
+      const shippingInfo = parseOrderShipping(syncedMeta?.shippingAddress || order.shippingAddress);
       const buyerState = resolveBuyerOrderState(
         order,
         syncedMeta,
@@ -406,6 +412,9 @@ export default function CustomerDashboard() {
           statusLabel,
           type: 'PRE_ORDER',
           timeline: farmerTimeline,
+          deliveryMethod: shippingInfo.method,
+          deliveryAddressInfo: shippingInfo,
+          deliveryTracking: getDeliveryTracking(order.id),
         });
       });
     });
@@ -452,8 +461,15 @@ export default function CustomerDashboard() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-      <section className="overflow-hidden rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] text-white shadow-xs">
-        <div className="grid grid-cols-1 items-center gap-6 p-6 sm:p-8 lg:grid-cols-12">
+      <section className="relative isolate overflow-hidden rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] text-white shadow-xs">
+        <img
+          src="/images/hero-farmer.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full object-cover object-[82%_center] sm:object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#163A20]/95 via-[#1E4D2B]/82 to-[#1E4D2B]/60" />
+        <div className="relative z-10 grid grid-cols-1 items-center gap-6 p-6 sm:p-8 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#EBF2EC]">
               <Sprout className="h-3.5 w-3.5" />
@@ -654,7 +670,7 @@ export default function CustomerDashboard() {
               });
               const waUrl = buildWhatsAppUrl({
                 phone: farmerPhone,
-                type: WA_TEMPLATE_TYPES.ORDER_COORDINATION,
+                type: project.deliveryMethod === 'DELIVERY' ? WA_TEMPLATE_TYPES.DELIVERY_COORDINATION : WA_TEMPLATE_TYPES.ORDER_COORDINATION,
                 payload: {
                   farmName: project.farmName,
                   farmerName: project.farmerName,
@@ -751,6 +767,22 @@ export default function CustomerDashboard() {
                         />
                       </div>
                     </div>
+
+                    {project.deliveryMethod === 'DELIVERY' && (
+                      <div className="mt-3 space-y-3">
+                        <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
+                          <p className="font-bold">Diantar ke Alamat</p>
+                          <p className="mt-1 text-[#18221B]">{project.deliveryAddressInfo?.address || 'Alamat pengantaran tidak tersedia.'}</p>
+                          {project.deliveryAddressInfo?.landmark && <p className="mt-1">Patokan: <strong>{project.deliveryAddressInfo.landmark}</strong></p>}
+                          {(project.deliveryAddressInfo?.mapsUrl || (project.deliveryAddressInfo?.latitude && project.deliveryAddressInfo?.longitude)) && (
+                            <a href={project.deliveryAddressInfo.mapsUrl || buildGoogleMapsDirectionsUrl({ latitude: project.deliveryAddressInfo.latitude, longitude: project.deliveryAddressInfo.longitude, address: project.deliveryAddressInfo.address })} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 font-bold underline">
+                              Lihat Titik Alamat di Maps <Navigation className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                        {project.isPaymentApproved && <DeliveryTracker stage={project.deliveryTracking?.stage || 'PREPARING'} courierInfo={project.deliveryTracking?.courierInfo} estimatedArrival={project.deliveryTracking?.estimatedArrival} />}
+                      </div>
+                    )}
 
                     <div className="mt-5 flex flex-wrap gap-2">
                       <button
@@ -1095,7 +1127,7 @@ export default function CustomerDashboard() {
                 });
                 const modalWaUrl = buildWhatsAppUrl({
                   phone: modalFarmerPhone,
-                  type: WA_TEMPLATE_TYPES.ORDER_COORDINATION,
+                  type: selectedProject.deliveryMethod === 'DELIVERY' ? WA_TEMPLATE_TYPES.DELIVERY_COORDINATION : WA_TEMPLATE_TYPES.ORDER_COORDINATION,
                   payload: {
                     farmName: selectedProject.farmName,
                     farmerName: selectedProject.farmerName,

@@ -16,6 +16,8 @@ export const WA_TEMPLATE_TYPES = {
   PRODUCT_INQUIRY: 'PRODUCT_INQUIRY',
   FARMER_GENERAL: 'FARMER_GENERAL',
   ORDER_COORDINATION: 'ORDER_COORDINATION',
+  DELIVERY_COORDINATION: 'DELIVERY_COORDINATION',
+  FARMER_DELIVERY_UPDATE: 'FARMER_DELIVERY_UPDATE',
   FARMER_TO_CUSTOMER: 'FARMER_TO_CUSTOMER',
 };
 
@@ -391,6 +393,17 @@ export function buildWhatsAppUrl({ phone, type, payload = {} } = {}) {
     case WA_TEMPLATE_TYPES.ORDER_COORDINATION:
       message = `Halo ${farmerTarget}, saya ${buyerName} dengan Kode Pesanan *#${shortOrderId}* (*${productName} × ${qty} ${unit}*) di TANAMIN. Saya ingin mengoordinasikan jadwal pengambilan hasil panen langsung di kebun.`;
       break;
+
+    case WA_TEMPLATE_TYPES.DELIVERY_COORDINATION:
+      message = `Halo ${farmerTarget}, saya ${buyerName} terkait pesanan *#${shortOrderId}* (*${productName} Ã— ${qty} ${unit}*) di TANAMIN. Saya memilih metode antar ke alamat. Mohon koordinasikan pengiriman dan ongkos kirim melalui WhatsApp. Jika memungkinkan, mohon kirim live location kurir saat perjalanan.`;
+      break;
+
+    case WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE: {
+      const senderName = farmerName || 'Mitra Petani';
+      const senderFarm = farmName || 'Kebun Mitra TANAMIN';
+      message = `Halo Kak ${buyerName}, saya ${senderName} dari *${senderFarm}* (Mitra TANAMIN). Saya menghubungi terkait pesanan antar *#${shortOrderId}* (*${productName} Ã— ${qty} ${unit}*). Mari koordinasikan kurir, estimasi tiba, dan titik live location melalui WhatsApp.`;
+      break;
+    }
 
     case WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER: {
       const senderName = farmerName || 'Mitra Petani';

@@ -21,6 +21,7 @@ import api, { getApiErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import PhotoPlaceholder from '../../components/PhotoPlaceholder';
 import FarmMapCard from '../../components/FarmMapCard';
+import DeliveryTracker from '../../components/DeliveryTracker';
 import {
   COMPLETED_ORDERS_STORAGE_KEY,
   REVIEWS_STORAGE_KEY,
@@ -51,7 +52,9 @@ import {
   ORDER_STATUS,
   ORDER_SYNC_UPDATED_EVENT,
   confirmOrderReceivedByCustomer,
+  getDeliveryTracking,
   getSyncedOrder,
+  parseOrderShipping,
   markOrderPaymentReuploaded,
   resolveBuyerOrderState,
   upsertSyncedOrder,
@@ -342,7 +345,10 @@ export default function OrderHistoryPage() {
       syncedMeta,
       false,
     );
-    if (!currentState.canConfirmReceived) {
+    const orderShipping = parseOrderShipping(syncedMeta?.shippingAddress || confirmTargetOrder.shippingAddress);
+    const tracking = getDeliveryTracking(orderId);
+    const deliveryArrived = orderShipping.method === 'DELIVERY' && tracking?.stage === 'ARRIVED';
+    if (!currentState.canConfirmReceived && !deliveryArrived) {
       setConfirmTargetOrder(null);
       return;
     }
@@ -571,7 +577,15 @@ export default function OrderHistoryPage() {
             const orderStatusInfo = state.orderBadge;
             const paymentStatusInfo = state.paymentBadge;
             const needsPaymentUpload = state.needsPaymentUpload;
-            const canConfirmReceived = state.canConfirmReceived;
+            const deliveryInfo = parseOrderShipping(syncedMeta?.shippingAddress || order.shippingAddress);
+            const isDelivery = deliveryInfo.method === 'DELIVERY';
+            const deliveryTracking = getDeliveryTracking(order.id);
+            const canConfirmReceived = state.canConfirmReceived || (isDelivery && state.paymentStatus === 'APPROVED' && deliveryTracking?.stage === 'ARRIVED');
+            const deliveryMapsUrl = deliveryInfo.mapsUrl || buildGoogleMapsDirectionsUrl({
+              address: deliveryInfo.address,
+              latitude: deliveryInfo.latitude,
+              longitude: deliveryInfo.longitude,
+            });
 
             const firstItem = order.items?.[0];
             const firstProductId = firstItem?.product?.id || firstItem?.productId;
@@ -633,7 +647,7 @@ export default function OrderHistoryPage() {
               firstProductInfo?.type || syncedMeta?.itemType || 'READY_STOCK';
             const waUrl = buildWhatsAppUrl({
               phone: farmerPhone,
-              type: WA_TEMPLATE_TYPES.ORDER_COORDINATION,
+              type: isDelivery ? WA_TEMPLATE_TYPES.DELIVERY_COORDINATION : WA_TEMPLATE_TYPES.ORDER_COORDINATION,
               payload: {
                 farmName:
                   farmLocation?.farmName ||
@@ -689,7 +703,7 @@ export default function OrderHistoryPage() {
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#F7F4EE] px-2.5 py-1 text-xs font-semibold text-[#1E4D2B]">
                           <MapPin className="h-3 w-3" />
-                          Ambil di Kebun
+                          {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}
                         </span>
                         {syncedMeta?.pickupSchedule && (
                           <span className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-medium text-[#5A655D] tabular-nums">
@@ -716,6 +730,21 @@ export default function OrderHistoryPage() {
                         })}
                       </span>
                     </div>
+
+                    {isDelivery && (
+                      <div className="mt-3 rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
+                        <p className="font-bold">Alamat Tujuan</p>
+                        <p className="mt-1 text-[#18221B]">{deliveryInfo.address || 'Alamat pengantaran tidak tersedia.'}</p>
+                        {deliveryInfo.landmark && <p className="mt-1">Patokan: <strong>{deliveryInfo.landmark}</strong></p>}
+                        {deliveryMapsUrl && <a href={deliveryMapsUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 font-bold underline">Lihat Titik Alamat di Maps <Navigation className="h-3 w-3" /></a>}
+                      </div>
+                    )}
+
+                    {isDelivery && state.paymentStatus === 'APPROVED' && (
+                      <div className="mt-3">
+                        <DeliveryTracker stage={deliveryTracking?.stage || 'PREPARING'} courierInfo={deliveryTracking?.courierInfo} estimatedArrival={deliveryTracking?.estimatedArrival} />
+                      </div>
+                    )}
 
                     <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
                       <div>
@@ -898,7 +927,7 @@ export default function OrderHistoryPage() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
-                          Chat Petani via WhatsApp
+                          {isDelivery ? 'Chat Petani / Minta Live Location WA' : 'Chat Petani via WhatsApp'}
                         </a>
                       ) : (
                         <button

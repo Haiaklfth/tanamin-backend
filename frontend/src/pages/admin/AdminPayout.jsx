@@ -23,7 +23,7 @@ import {
   resolveFarmerBankInfo,
   scanLocalFarmerBankProfiles,
 } from '../../utils/adminHelpers';
-import { ORDER_SYNC_UPDATED_EVENT } from '../../utils/orderSync';
+import { ORDER_SYNC_UPDATED_EVENT, getSyncedOrder } from '../../utils/orderSync';
 
 const PAYOUT_TABS = [
   { key: 'ALL', label: 'Semua Transaksi' },
@@ -246,8 +246,15 @@ export default function AdminPayout() {
         </div>
       )}
 
-      <div className="rounded-3xl border border-[#1E4D2B] bg-gradient-to-r from-[#1E4D2B] via-[#255934] to-[#42733F] p-6 text-white shadow-xs sm:p-8">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="relative isolate overflow-hidden rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] p-6 text-white shadow-xs sm:p-8">
+        <img
+          src="/images/hero-farmer.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full object-cover object-[82%_center] sm:object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#163A20]/95 via-[#1E4D2B]/82 to-[#1E4D2B]/60" />
+        <div className="relative z-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#EBF2EC]">
               <Banknote className="h-3.5 w-3.5" />
@@ -434,6 +441,7 @@ export default function AdminPayout() {
                         <p className="text-[11px] text-[#5A655D]">
                           {formatDateTimeId(item.createdAt)}
                         </p>
+                        <span className="mt-1 inline-flex rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">{getSyncedOrder(item.orderId)?.deliveryMethod === 'DELIVERY' ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
                       </td>
                       <td className="py-4 pr-4">
                         <p className="font-semibold text-[#18221B]">
@@ -531,6 +539,7 @@ export default function AdminPayout() {
                       </td>
                       <td className="py-3.5 pr-4 font-bold text-[#18221B] tabular-nums">
                         {formatOrderCode(item.orderId)}
+                        <span className="mt-1 block w-fit rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">{getSyncedOrder(item.orderId)?.deliveryMethod === 'DELIVERY' ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
                       </td>
                       <td className="py-3.5 pr-4 tabular-nums">
                         <p className="font-semibold text-[#18221B]">

@@ -960,6 +960,20 @@ app.post(
   async (req, res) => {
     try {
       const { items } = req.body;
+      const fulfillmentMethod = req.body.fulfillmentMethod === "DELIVERY"
+        ? "DELIVERY"
+        : "SELF_PICKUP";
+      const shippingAddress =
+        typeof req.body.shippingAddress === "string"
+          ? req.body.shippingAddress.trim()
+          : "";
+
+      if (fulfillmentMethod === "DELIVERY" && !shippingAddress) {
+        return res.status(400).json({
+          status: "ERROR",
+          message: "Alamat pengantaran wajib diisi",
+        });
+      }
 
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
@@ -1072,7 +1086,11 @@ app.post(
       return res.status(201).json({
         status: "OK",
         message: "Pesanan berhasil dibuat",
-        data: order,
+        data: {
+          ...order,
+          fulfillmentMethod,
+          shippingAddress,
+        },
       });
     } catch (error) {
       if (error.statusCode) {

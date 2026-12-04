@@ -1,4 +1,4 @@
-export const FALLBACK_WHATSAPP_NUMBER = '6281234567890';
+export const FALLBACK_WHATSAPP_NUMBER = '6285888663507';
 export const CHECKOUT_STORAGE_KEY = 'tanamin_checkout_item';
 export const REVIEWS_STORAGE_KEY = 'tanamin_reviews';
 export const COMPLETED_ORDERS_STORAGE_KEY = 'tanamin_completed_orders';

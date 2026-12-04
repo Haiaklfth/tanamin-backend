@@ -29,12 +29,18 @@ import {
   getProductTypeMeta,
 } from '../../utils/productHelpers';
 import { getProductPhoto } from '../../utils/mediaSync';
-import { getFarmLocation } from '../../utils/locationSync';
+import {
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsEmbedUrl,
+  getFarmLocation,
+  parseGoogleMapsLink,
+} from '../../utils/locationSync';
 import {
   buildSelfPickupAddress,
+  formatOrderShipping,
   registerCheckoutOrder,
 } from '../../utils/orderSync';
-import { getCustomerProfile } from '../../utils/customerProfileSync';
+import { getCustomerProfile, saveCustomerProfile } from '../../utils/customerProfileSync';
 
 const ESCROW_BANKS = [
   {
@@ -75,6 +81,15 @@ function readStoredCheckoutItem() {
   } catch {
     return null;
   }
+}
+
+function getProfileDeliveryAddress(profile) {
+  const address = String(profile?.mapLocation?.address || profile?.address || '').trim();
+  const city = String(profile?.city || '').trim();
+  if (address && city && !address.toLowerCase().includes(city.toLowerCase())) {
+    return `${address}, ${city}`;
+  }
+  return address || city;
 }
 
 function CheckoutStepper({ currentStep }) {
@@ -144,6 +159,13 @@ export default function CheckoutPage() {
     return {
       recipientName: profile.fullName || user?.name || '',
       whatsapp: profile.phone || '',
+      deliveryMethod: 'SELF_PICKUP',
+      deliveryAddress: getProfileDeliveryAddress(profile),
+      deliveryLandmark: profile.mapLocation?.landmark || '',
+      deliveryLatitude: profile.mapLocation?.latitude || '',
+      deliveryLongitude: profile.mapLocation?.longitude || '',
+      deliveryMapsUrl: profile.mapLocation?.mapsUrl || '',
+      deliveryNote: profile.defaultNotes || profile.mapLocation?.pickupNotes || '',
       pickupSchedule: '',
       notes: profile.defaultNotes || '',
       agreed: true,
@@ -163,6 +185,7 @@ export default function CheckoutPage() {
   const [submitError, setSubmitError] = useState('');
   const [createdOrderId, setCreatedOrderId] = useState(null);
   const [completedOrder, setCompletedOrder] = useState(null);
+  const [isEditingDelivery, setIsEditingDelivery] = useState(false);
 
   useEffect(() => {
     const profile = getCustomerProfile(user);
@@ -171,6 +194,12 @@ export default function CheckoutPage() {
       ...prev,
       recipientName: profile.fullName || user?.name || '',
       whatsapp: profile.phone || '',
+      deliveryAddress: getProfileDeliveryAddress(profile),
+      deliveryLandmark: profile.mapLocation?.landmark || '',
+      deliveryLatitude: profile.mapLocation?.latitude || '',
+      deliveryLongitude: profile.mapLocation?.longitude || '',
+      deliveryMapsUrl: profile.mapLocation?.mapsUrl || '',
+      deliveryNote: profile.defaultNotes || profile.mapLocation?.pickupNotes || '',
       notes: profile.defaultNotes || '',
     }));
   }, [user?.id, user?.name, user?.email]);
@@ -266,6 +295,15 @@ export default function CheckoutPage() {
         : null,
     [item],
   );
+  const deliveryLocation = {
+    address: form.deliveryAddress,
+    latitude: form.deliveryLatitude,
+    longitude: form.deliveryLongitude,
+    farmName: '',
+  };
+  const deliveryEmbedUrl = buildGoogleMapsEmbedUrl(deliveryLocation);
+  const hasDeliveryCoordinates = Boolean(form.deliveryLatitude && form.deliveryLongitude);
+  const deliveryDirectionsUrl = form.deliveryMapsUrl || buildGoogleMapsDirectionsUrl(deliveryLocation);
 
   const unitPrice = Number(item?.price || 0);
   const maxStock = Math.max(1, Number(item?.stock || 99));
@@ -318,11 +356,52 @@ export default function CheckoutPage() {
 
   const handleFormChange = (event) => {
     const { name, value, type, checked } = event.target;
+    if (name === 'deliveryMapsUrl') {
+      const coords = parseGoogleMapsLink(value);
+      setForm((prev) => ({
+        ...prev,
+        deliveryMapsUrl: value,
+        ...(coords ? { deliveryLatitude: String(coords.latitude), deliveryLongitude: String(coords.longitude) } : {}),
+      }));
+      if (submitError) setSubmitError('');
+      return;
+    }
     setForm((prev) => ({
       ...prev,
       [name]: type === 'checkbox' ? checked : value,
     }));
     if (submitError) setSubmitError('');
+  };
+
+  const updateDeliveryMap = (mapLocation) => {
+    setForm((prev) => ({
+      ...prev,
+      deliveryLatitude: mapLocation.latitude || '',
+      deliveryLongitude: mapLocation.longitude || '',
+      deliveryMapsUrl: mapLocation.mapsUrl || '',
+      deliveryNote: mapLocation.pickupNotes || prev.deliveryNote,
+    }));
+    if (submitError) setSubmitError('');
+  };
+
+  const handleSaveDeliveryToProfile = () => {
+    const profile = getCustomerProfile(user);
+    saveCustomerProfile(user?.id, {
+      fullName: profile.fullName || user?.name || '',
+      phone: profile.phone || '',
+      city: profile.city || '',
+      defaultNotes: form.deliveryNote,
+      mapLocation: {
+        ...profile.mapLocation,
+        address: form.deliveryAddress.trim(),
+        latitude: form.deliveryLatitude,
+        longitude: form.deliveryLongitude,
+        mapsUrl: form.deliveryMapsUrl,
+        landmark: form.deliveryLandmark.trim(),
+        pickupNotes: form.deliveryNote.trim(),
+      },
+    });
+    setIsEditingDelivery(false);
   };
 
   const handleSubmitOrder = async (event) => {
@@ -334,11 +413,15 @@ export default function CheckoutPage() {
       return;
     }
     if (!form.recipientName.trim()) {
-      setSubmitError('Nama pengambil / pembeli wajib diisi.');
+      setSubmitError(form.deliveryMethod === 'DELIVERY' ? 'Nama penerima / pembeli wajib diisi.' : 'Nama pengambil / pembeli wajib diisi.');
       return;
     }
     if (!form.whatsapp.trim()) {
       setSubmitError('Nomor WhatsApp aktif wajib diisi untuk koordinasi ambil panen.');
+      return;
+    }
+    if (form.deliveryMethod === 'DELIVERY' && !form.deliveryAddress.trim()) {
+      setSubmitError('Alamat pengantaran wajib diisi.');
       return;
     }
     if (!form.agreed) {
@@ -352,6 +435,17 @@ export default function CheckoutPage() {
       farmName: item.farmer?.farmName,
       location: item.farmer?.location,
     });
+    const shippingAddress = formatOrderShipping(form.deliveryMethod === 'DELIVERY'
+      ? {
+          method: 'DELIVERY',
+          address: form.deliveryAddress.trim(),
+          landmark: form.deliveryLandmark.trim(),
+          mapsUrl: form.deliveryMapsUrl.trim(),
+          latitude: form.deliveryLatitude,
+          longitude: form.deliveryLongitude,
+          note: form.deliveryNote.trim(),
+        }
+      : { method: 'PICKUP', farmLocationText: internalPickupAddress, note: form.notes.trim() });
 
     setSubmitting(true);
     let activeOrderId = createdOrderId;
@@ -362,7 +456,8 @@ export default function CheckoutPage() {
         setSubmitPhase('Membuat pesanan...');
         const orderRes = await api.post('/orders', {
           items: [{ productId: item.id, quantity }],
-          shippingAddress: internalPickupAddress,
+          fulfillmentMethod: form.deliveryMethod,
+          shippingAddress,
         });
 
         finalOrderPayload = orderRes.data?.data;
@@ -401,8 +496,8 @@ export default function CheckoutPage() {
           item.farmerId || farmLocation?.farmerProfileId || item.farmer?.id || null,
         farmerName: farmLocation?.farmerName || item.farmer?.farmerName || '',
         farmName: farmLocation?.farmName || item.farmer?.farmName || '',
-        deliveryMethod: 'PICKUP',
-        shippingAddress: internalPickupAddress,
+        deliveryMethod: form.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+        shippingAddress,
         recipientName: form.recipientName.trim(),
         whatsapp: form.whatsapp.trim(),
         pickupSchedule: form.pickupSchedule.trim(),
@@ -417,7 +512,8 @@ export default function CheckoutPage() {
         quantity,
         totalAmount: Number(finalOrderPayload?.totalAmount ?? totalAmount),
         bankName: selectedBank.name,
-        deliveryMethod: 'PICKUP',
+        deliveryMethod: form.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+        shippingAddress,
         pickupSchedule: form.pickupSchedule.trim(),
         pickupLocation: farmLocation || null,
         recipientName: form.recipientName.trim(),
@@ -577,9 +673,15 @@ export default function CheckoutPage() {
             <div className="flex items-center justify-between">
               <dt className="text-[#5A655D]">Metode Pengambilan</dt>
               <dd className="font-semibold text-[#1E4D2B]">
-                Ambil di Kebun (Self-Pickup)
+                {completedOrder.deliveryMethod === 'DELIVERY' ? 'Antar ke Alamat' : 'Ambil di Kebun (Self-Pickup)'}
               </dd>
             </div>
+            {completedOrder.deliveryMethod === 'DELIVERY' && completedOrder.shippingAddress && (
+              <div className="text-left">
+                <dt className="text-[#5A655D]">Alamat Pengantaran</dt>
+                <dd className="mt-1 font-semibold text-[#18221B]">{completedOrder.shippingAddress}</dd>
+              </div>
+            )}
             {completedOrder.pickupSchedule && (
               <div className="flex items-center justify-between">
                 <dt className="text-[#5A655D]">Estimasi Kedatangan</dt>
@@ -694,16 +796,14 @@ export default function CheckoutPage() {
         >
           <div className="space-y-6 lg:col-span-7 xl:col-span-8">
 
-            <div className="rounded-2xl border border-[#E6E1D6] bg-white p-6 shadow-xs">
+              <div className="rounded-2xl border border-[#E6E1D6] bg-white p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg font-extrabold tracking-tight text-[#18221B]">
-                    Pengambilan Langsung di Kebun Petani (Self-Pickup)
+                    Metode Pengiriman
                   </h2>
                   <p className="mt-1 text-xs text-[#5A655D]">
-                    Seluruh pesanan diambil langsung di kebun petani mitra
-                    dengan panduan rute Google Maps. Lengkapi data kontak Anda
-                    untuk koordinasi jadwal panen.
+                    Pilih ambil langsung di kebun atau antar ke alamat Anda.
                   </p>
                 </div>
                 <Link
@@ -714,6 +814,20 @@ export default function CheckoutPage() {
                 </Link>
               </div>
 
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Metode pengiriman">
+                {[
+                  { value: 'SELF_PICKUP', title: 'Ambil di Kebun (Self-Pickup)', detail: 'Ambil pesanan langsung di kebun petani.' },
+                  { value: 'DELIVERY', title: 'Antar ke Alamat', detail: 'Pesanan dikirim ke alamat pilihan Anda.' },
+                ].map((method) => (
+                  <label key={method.value} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${form.deliveryMethod === method.value ? 'border-[#1E4D2B] bg-[#EBF2EC]' : 'border-[#E6E1D6] bg-[#F7F4EE]/50 hover:border-[#1E4D2B]/50'}`}>
+                    <input type="radio" name="deliveryMethod" value={method.value} checked={form.deliveryMethod === method.value} onChange={handleFormChange} className="mt-1 accent-[#1E4D2B]" />
+                    <span><span className="block text-sm font-bold text-[#18221B]">{method.title}</span><span className="mt-1 block text-xs text-[#5A655D]">{method.detail}</span></span>
+                  </label>
+                ))}
+              </div>
+
+              {form.deliveryMethod === 'SELF_PICKUP' ? (
+              <>
               <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#1E4D2B]/20 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
@@ -737,6 +851,73 @@ export default function CheckoutPage() {
                   title="Titik Pengambilan di Kebun Petani"
                 />
               </div>
+              </>
+              ) : (
+                <div className="mt-4 rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/50 p-4 sm:p-5">
+                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-[#18221B]">Alamat Pengantaran</p>
+                      <p className="mt-1 text-xs text-[#5A655D]">Diisi dari Profil Saya. Perubahan saat checkout berlaku untuk pesanan ini.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Link to="/profile" className="inline-flex items-center rounded-full border border-[#1E4D2B]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#1E4D2B] hover:bg-[#EBF2EC]">Ubah default di Profil</Link>
+                      <button type="button" onClick={() => setIsEditingDelivery((value) => !value)} className="inline-flex items-center rounded-full bg-[#1E4D2B] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#163A20]">{isEditingDelivery ? 'Tutup Edit' : 'Edit Alamat & Maps'}</button>
+                    </div>
+                  </div>
+
+                  {isEditingDelivery ? (
+                    <div className="space-y-4">
+                      <div>
+                        <label htmlFor="checkout-delivery-address" className="block text-xs font-semibold text-[#5A655D]">Alamat Lengkap Pengantaran</label>
+                        <textarea id="checkout-delivery-address" name="deliveryAddress" value={form.deliveryAddress} onChange={handleFormChange} rows={2} required placeholder="Contoh: Perum Cimanggu Hejo Blok C/6, Kota Bogor" className="mt-1.5 w-full resize-y rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20" />
+                      </div>
+                      <div>
+                        <label htmlFor="checkout-delivery-landmark" className="block text-xs font-semibold text-[#5A655D]">Patokan Lokasi</label>
+                        <input id="checkout-delivery-landmark" name="deliveryLandmark" value={form.deliveryLandmark} onChange={handleFormChange} placeholder="Contoh: pager ijo, dekat masjid" className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20" />
+                      </div>
+                      <FarmMapCard
+                        mode="picker"
+                        locationType="address"
+                        title="Titik Pengantaran di Google Maps"
+                        description="Tempel tautan Maps, tandai GPS saat ini, atau masukkan koordinat alamat tujuan."
+                        searchContext={form.deliveryAddress}
+                        value={{ address: form.deliveryAddress, latitude: form.deliveryLatitude, longitude: form.deliveryLongitude, mapsUrl: form.deliveryMapsUrl, pickupNotes: form.deliveryNote }}
+                        onChange={updateDeliveryMap}
+                      />
+                      <div>
+                        <label htmlFor="checkout-delivery-note" className="block text-xs font-semibold text-[#5A655D]">Catatan untuk Petani / Kurir</label>
+                        <input id="checkout-delivery-note" name="deliveryNote" value={form.deliveryNote} onChange={handleFormChange} placeholder="Contoh: hubungi saya saat sudah dekat" className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20" />
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <button type="button" onClick={() => setIsEditingDelivery(false)} className="inline-flex flex-1 items-center justify-center rounded-full bg-[#1E4D2B] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#163A20]">Simpan untuk Pesanan Ini</button>
+                        <button type="button" onClick={handleSaveDeliveryToProfile} className="inline-flex flex-1 items-center justify-center rounded-full border border-[#1E4D2B] bg-white px-4 py-2.5 text-xs font-bold text-[#1E4D2B] hover:bg-[#EBF2EC]">Simpan juga ke Profil Saya</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-[#E6E1D6] bg-white p-3.5 text-sm text-[#18221B]">
+                        <p className="font-bold">{form.deliveryAddress || 'Alamat belum diatur'}</p>
+                        {form.deliveryLandmark && <p className="mt-1 text-xs text-[#5A655D]">Patokan: {form.deliveryLandmark}</p>}
+                      </div>
+                      {deliveryEmbedUrl && hasDeliveryCoordinates ? (
+                        <div className="overflow-hidden rounded-xl border border-[#E6E1D6] bg-white">
+                          <iframe title="Pratinjau titik alamat pengantaran" src={deliveryEmbedUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" className="h-48 w-full border-0 sm:h-56" />
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E1D6] px-3.5 py-2.5 text-[11px] text-[#5A655D]">
+                            <span className="tabular-nums">Titik Peta: {form.deliveryLatitude && form.deliveryLongitude ? `${Number(form.deliveryLatitude).toFixed(6)}, ${Number(form.deliveryLongitude).toFixed(6)}` : form.deliveryAddress}</span>
+                            {deliveryDirectionsUrl && <a href={deliveryDirectionsUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-[#1E4D2B] hover:underline">Buka di Google Maps</a>}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-[#E6E1D6] bg-white px-4 py-5 text-center text-xs text-[#5A655D]">
+                          <p>Titik koordinat belum tersedia. Tandai lokasi atau tempel link Google Maps melalui tombol Edit Alamat &amp; Maps.</p>
+                          {form.deliveryMapsUrl && <a href={form.deliveryMapsUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex font-bold text-[#1E4D2B] underline">Buka di Google Maps</a>}
+                        </div>
+                      )}
+                      <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs leading-relaxed text-[#1E4D2B]">Pembayaran di checkout hanya untuk harga komoditas dalam escrow. Ongkos kirim dibayar di tempat atau disepakati bersama petani melalui WhatsApp.</div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -744,7 +925,7 @@ export default function CheckoutPage() {
                     htmlFor="checkout-recipient"
                     className="block text-sm font-semibold text-[#5A655D]"
                   >
-                    Nama Pengambil / Pembeli
+                    {form.deliveryMethod === 'DELIVERY' ? 'Nama Penerima / Pembeli' : 'Nama Pengambil / Pembeli'}
                   </label>
                   <input
                     id="checkout-recipient"
@@ -776,12 +957,12 @@ export default function CheckoutPage() {
                     className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/50 px-4 py-2.5 text-sm text-[#18221B] tabular-nums placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
                   />
                   <p className="mt-1 text-[11px] text-[#5A655D]">
-                    Digunakan untuk koordinasi jadwal ambil panen dengan petani.
+                    {form.deliveryMethod === 'DELIVERY' ? 'Digunakan petani/kurir untuk koordinasi pengantaran ke alamat Anda.' : 'Digunakan untuk koordinasi jadwal ambil panen dengan petani.'}
                   </p>
                 </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {form.deliveryMethod === 'SELF_PICKUP' && <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="checkout-pickup-schedule"
@@ -823,7 +1004,7 @@ export default function CheckoutPage() {
                     className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/50 px-4 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
                   />
                 </div>
-              </div>
+              </div>}
             </div>
 
             <div className="rounded-2xl border border-[#E6E1D6] bg-white p-6 shadow-xs">

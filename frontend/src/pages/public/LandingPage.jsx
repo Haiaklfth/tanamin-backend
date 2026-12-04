@@ -137,7 +137,7 @@ export default function LandingPage() {
           <img
             src="/images/hero-farmer.jpg"
             alt="Petani lokal Indonesia di hamparan lahan hijau"
-            className="h-full w-full object-cover object-center"
+            className="h-full w-full object-cover object-[82%_center] sm:object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#1B261C]/80 via-[#1B261C]/48 to-[#1B261C]/15" />
           <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#1B261C]/35 to-transparent" />

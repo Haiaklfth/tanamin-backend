@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import FarmerDeliveryControls from '../../components/FarmerDeliveryControls';
 import { formatPickupSchedule, formatRupiah } from '../../utils/productHelpers';
 import { loadFarmerProfile } from '../../utils/farmerHelpers';
 import {
@@ -28,6 +29,7 @@ import {
   ORDER_SYNC_UPDATED_EVENT,
   advanceFarmerOrderStatus,
   getFarmerVerifiedOrders,
+  parseOrderShipping,
 } from '../../utils/orderSync';
 import {
   WA_TEMPLATE_TYPES,
@@ -379,6 +381,9 @@ export default function FarmerOrders() {
               </thead>
               <tbody className="divide-y divide-[#E6E1D6]/70">
                 {filteredOrders.map((order) => {
+                  const shippingInfo = parseOrderShipping(order.shippingAddress);
+                  const isDelivery = order.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
+                  const destinationMapUrl = shippingInfo.mapsUrl || (shippingInfo.latitude && shippingInfo.longitude ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}` : '');
                   const statusMeta =
                     STATUS_META[order.orderStatus] ||
                     STATUS_META[ORDER_STATUS.PERLU_DIPROSES];
@@ -393,7 +398,7 @@ export default function FarmerOrders() {
                   });
                   const waHref = buildWhatsAppUrl({
                     phone: customerPhone,
-                    type: WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
+                    type: isDelivery ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
                     payload: {
                       buyerName: order.customerName || 'Pembeli',
                       farmerName: farmerProfile?.name || user?.name || 'Mitra Petani',
@@ -423,8 +428,16 @@ export default function FarmerOrders() {
                         </p>
                         <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[#1E4D2B]">
                           <MapPin className="h-3 w-3 shrink-0" />
-                          Ambil di Kebun (Self-Pickup)
+                          {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun (Self-Pickup)'}
                         </p>
+                        {isDelivery && shippingInfo.address && (
+                          <div className="mt-1 max-w-xs text-[11px] text-[#5A655D]">
+                            <p>{shippingInfo.address}</p>
+                            {shippingInfo.landmark && <p>Patokan: {shippingInfo.landmark}</p>}
+                            {destinationMapUrl && <a href={destinationMapUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex font-bold text-[#1E4D2B] underline">Buka Pin Alamat Pembeli (Maps)</a>}
+                          </div>
+                        )}
+                        {isDelivery && order.paymentStatus === 'APPROVED' && <FarmerDeliveryControls orderId={order.id} onSaved={(message) => { syncOrders(); showToast(message); }} />}
                         {order.pickupSchedule && (
                           <p className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-2 py-0.5 text-[11px] font-semibold text-[#18221B] tabular-nums">
                             <Calendar className="h-3 w-3 shrink-0 text-[#1E4D2B]" />

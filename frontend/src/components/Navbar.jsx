@@ -260,23 +260,26 @@ export default function Navbar() {
   const isLandingPage = location.pathname === '/';
   const isPublicTransparent =
     isGuest && isLandingPage && !isScrolled && !mobileMenuOpen;
-
   const navLinkClass = (isActive) =>
     `relative whitespace-nowrap py-1.5 text-sm font-semibold transition-colors duration-200 ${
       isActive
-        ? 'text-[#1E4D2B] after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:rounded-full after:bg-[#1E4D2B]'
-        : 'text-[#5A655D] hover:text-[#1E4D2B]'
+        ? 'text-white after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:rounded-full after:bg-[#B8D7A8]'
+        : 'text-white hover:text-[#D6EACB]'
     }`;
 
   const publicNavLinkClass = (isActive) =>
     `relative whitespace-nowrap py-1 text-sm font-medium transition-colors duration-300 ${
-      isPublicTransparent
-        ? isActive
-          ? 'text-[#F5F4EE] after:absolute after:inset-x-0 after:-bottom-1 after:h-[1.5px] after:rounded-full after:bg-[#F5F4EE]'
-          : 'text-[#F5F4EE]/80 hover:text-white'
+      isLandingPage
+        ? isPublicTransparent
+          ? isActive
+            ? 'text-[#F5F4EE] after:absolute after:inset-x-0 after:-bottom-1 after:h-[1.5px] after:rounded-full after:bg-[#F5F4EE]'
+            : 'text-[#F5F4EE]/80 hover:text-white'
+          : isActive
+            ? 'text-[#1E241E] after:absolute after:inset-x-0 after:-bottom-1 after:h-[1.5px] after:rounded-full after:bg-[#2F4231]'
+            : 'text-[#636B62] hover:text-[#1E241E]'
         : isActive
-          ? 'text-[#1E241E] after:absolute after:inset-x-0 after:-bottom-1 after:h-[1.5px] after:rounded-full after:bg-[#2F4231]'
-          : 'text-[#636B62] hover:text-[#1E241E]'
+          ? 'text-white after:absolute after:inset-x-0 after:-bottom-1 after:h-[1.5px] after:rounded-full after:bg-[#B8D7A8]'
+          : 'text-white hover:text-[#D6EACB]'
     }`;
 
   const logoDestination = isAdmin
@@ -293,19 +296,31 @@ export default function Navbar() {
         className={`${
           isLandingPage ? 'fixed top-0 left-0 right-0' : 'sticky top-0'
         } z-50 w-full border-b transition-all duration-300 ease-out ${
-          isPublicTransparent
-            ? 'border-transparent bg-transparent'
-            : 'border-[#E4E3DB] bg-[#F5F4EE]/92 shadow-[0_1px_12px_rgba(30,36,30,0.04)] backdrop-blur-md'
+          isLandingPage
+            ? isPublicTransparent
+              ? 'border-transparent bg-transparent'
+              : 'border-[#E4E3DB] bg-[#F5F4EE]/92 shadow-[0_1px_12px_rgba(30,36,30,0.04)] backdrop-blur-md'
+            : 'border-transparent bg-transparent'
         }`}
       >
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div
+          className={`flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 ${
+            isLandingPage
+              ? 'mx-auto max-w-6xl'
+              : `mx-3 my-2.5 max-w-7xl rounded-2xl border border-white/35 shadow-xs transition-all duration-300 ease-out sm:mx-6 lg:mx-auto ${
+                  isScrolled
+                    ? 'bg-[#1E4D2B]/80 backdrop-blur-lg'
+                    : 'bg-[#1E4D2B]'
+                }`
+          }`}
+        >
           <Link
             to="/#beranda"
             onClick={(e) => handlePublicSectionNav(e, 'beranda')}
-            className="flex shrink-0 items-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2F4231]"
+            className="flex shrink-0 items-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             aria-label="Beranda Tanamin"
           >
-            <TanaminLogo />
+            <TanaminLogo inverse={!isLandingPage} />
           </Link>
 
           <nav
@@ -330,9 +345,11 @@ export default function Navbar() {
             <Link
               to="/login"
               className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors duration-300 ${
-                isPublicTransparent
-                  ? 'text-[#F5F4EE] hover:bg-white/15'
-                  : 'text-[#1E241E] hover:bg-[#E7E9DF]'
+                isLandingPage
+                  ? isPublicTransparent
+                    ? 'text-[#F5F4EE] hover:bg-white/15'
+                    : 'text-[#1E241E] hover:bg-[#E7E9DF]'
+                  : 'text-white hover:bg-white/15'
               }`}
             >
               Masuk
@@ -340,9 +357,11 @@ export default function Navbar() {
             <Link
               to="/register"
               className={`rounded-full px-5 py-2 text-sm font-medium transition-colors duration-300 ${
-                isPublicTransparent
-                  ? 'bg-[#F5F4EE] text-[#1E241E] hover:bg-white'
-                  : 'bg-[#2F4231] text-[#F5F4EE] hover:bg-[#223124]'
+                isLandingPage
+                  ? isPublicTransparent
+                    ? 'bg-[#F5F4EE] text-[#1E241E] hover:bg-white'
+                    : 'bg-[#2F4231] text-[#F5F4EE] hover:bg-[#223124]'
+                  : 'bg-[#F5F4EE] text-[#1E4D2B] hover:bg-white'
               }`}
             >
               Daftar
@@ -353,9 +372,11 @@ export default function Navbar() {
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             className={`inline-flex items-center justify-center rounded-xl border p-2 transition-colors duration-300 md:hidden ${
-              isPublicTransparent
-                ? 'border-white/30 text-[#F5F4EE] hover:bg-white/15'
-                : 'border-[#DFDED5] text-[#1E241E] hover:bg-[#E7E9DF]'
+              isLandingPage
+                ? isPublicTransparent
+                  ? 'border-white/30 text-[#F5F4EE] hover:bg-white/15'
+                  : 'border-[#DFDED5] text-[#1E241E] hover:bg-[#E7E9DF]'
+                : 'border-white/35 text-white hover:bg-white/15'
             }`}
             aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu'}
           >
@@ -368,7 +389,15 @@ export default function Navbar() {
         </div>
 
         {mobileMenuOpen && (
-          <div className="border-t border-[#E4E3DB] bg-[#F5F4EE] px-4 py-4 md:hidden">
+          <div
+            className={`border-t px-4 py-4 transition-all duration-300 ease-out md:hidden ${
+              isLandingPage
+                ? 'border-[#E4E3DB] bg-[#F5F4EE]'
+              : !isScrolled
+                  ? 'border-white/20 bg-[#1E4D2B]'
+                  : 'border-white/20 bg-[#1E4D2B]/85 backdrop-blur-lg'
+            }`}
+          >
             <nav className="flex flex-col gap-1" aria-label="Navigasi seluler">
               {PUBLIC_SECTION_LINKS.map((item) => (
                 <Link
@@ -377,8 +406,16 @@ export default function Navbar() {
                   onClick={(e) => handlePublicSectionNav(e, item.id)}
                   className={`rounded-xl px-3 py-2.5 text-sm font-medium ${
                     location.pathname === '/' && activePublicSection === item.id
-                      ? 'bg-[#E7E9DF] text-[#1E241E]'
-                      : 'text-[#636B62] hover:bg-[#ECECE4] hover:text-[#1E241E]'
+                      ? isLandingPage
+                        ? isPublicTransparent
+                          ? 'bg-white/15 text-white'
+                          : 'bg-[#E7E9DF] text-[#1E241E]'
+                        : 'bg-white/20 text-white'
+                      : isLandingPage
+                        ? isPublicTransparent
+                          ? 'text-[#F5F4EE]/85 hover:bg-white/10 hover:text-white'
+                          : 'text-[#636B62] hover:bg-[#ECECE4] hover:text-[#1E241E]'
+                        : 'text-white hover:bg-white/10'
                   }`}
                 >
                   {item.label}
@@ -386,16 +423,28 @@ export default function Navbar() {
               ))}
             </nav>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#E4E3DB] pt-4">
+            <div
+              className={`mt-4 grid grid-cols-2 gap-2.5 border-t pt-4 ${
+                isLandingPage ? 'border-[#E4E3DB]' : 'border-white/20'
+              }`}
+            >
               <Link
                 to="/login"
-                className="rounded-full border border-[#2F4231] py-2.5 text-center text-sm font-medium text-[#1E241E] hover:bg-[#E7E9DF]"
+                className={`rounded-full py-2.5 text-center text-sm font-medium ${
+                  isLandingPage
+                    ? 'border border-[#2F4231] text-[#1E241E] hover:bg-[#E7E9DF]'
+                    : 'border border-white/50 text-white hover:bg-white/10'
+                }`}
               >
                 Masuk
               </Link>
               <Link
                 to="/register"
-                className="rounded-full bg-[#2F4231] py-2.5 text-center text-sm font-medium text-[#F5F4EE] hover:bg-[#223124]"
+                className={`rounded-full py-2.5 text-center text-sm font-medium ${
+                  isLandingPage
+                    ? 'bg-[#2F4231] text-[#F5F4EE] hover:bg-[#223124]'
+                    : 'bg-[#F5F4EE] text-[#1E4D2B] hover:bg-white'
+                }`}
               >
                 Daftar
               </Link>
@@ -407,18 +456,24 @@ export default function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#F7F4EE]/92 backdrop-blur-md transition-all duration-300 ease-out">
+    <header className="sticky top-0 z-40 w-full bg-transparent transition-all duration-300 ease-out">
       <div className="mx-auto max-w-7xl px-4 py-2.5 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4 rounded-2xl border border-[#E6E1D6] bg-white px-4 py-2.5 shadow-xs sm:px-6">
+        <div
+          className={`flex items-center justify-between gap-4 rounded-2xl border border-white/35 px-4 py-2.5 shadow-xs transition-all duration-300 ease-out sm:px-6 ${
+            isScrolled
+              ? 'bg-[#1E4D2B]/80 backdrop-blur-lg'
+              : 'bg-[#1E4D2B]'
+          }`}
+        >
           <Link
             to={logoDestination}
             onClick={(e) => {
               if (isGuest) handlePublicSectionNav(e, 'beranda');
             }}
-            className="flex shrink-0 items-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E4D2B]"
+            className="flex shrink-0 items-center rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             aria-label="Beranda Tanamin"
           >
-            <TanaminLogo />
+            <TanaminLogo inverse />
           </Link>
 
           <nav
@@ -513,7 +568,7 @@ export default function Navbar() {
                   <button
                     type="button"
                     onClick={() => setProfileMenuOpen((prev) => !prev)}
-                    className="flex items-center gap-2.5 rounded-xl border border-[#E6E1D6] bg-[#F7F4EE] px-3 py-1.5 text-left transition-colors hover:border-[#1E4D2B]/40 hover:bg-[#EBF2EC]/70"
+                    className="flex items-center gap-2.5 rounded-xl border border-white/25 bg-transparent px-3 py-1.5 text-left transition-colors hover:bg-white/10"
                     aria-expanded={profileMenuOpen}
                     aria-haspopup="menu"
                   >
@@ -521,10 +576,10 @@ export default function Navbar() {
                       <img
                         src={profileAvatarUrl}
                         alt={displayName}
-                        className="h-8 w-8 rounded-full border border-[#E6E1D6] object-cover"
+                        className="h-8 w-8 rounded-full border border-white/35 object-cover"
                       />
                     ) : (
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1E4D2B] text-xs font-bold text-white">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-xs font-bold text-white">
                         {isAdmin ? (
                           <ShieldCheck className="h-4 w-4" />
                         ) : (
@@ -533,15 +588,15 @@ export default function Navbar() {
                       </span>
                     )}
                     <span className="max-w-[140px]">
-                      <span className="block truncate text-xs font-bold text-[#18221B]">
+                      <span className="block truncate text-xs font-bold text-white">
                         {displayName}
                       </span>
                       {isAdmin ? (
-                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-[#1E4D2B] px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">
                           Administrator
                         </span>
                       ) : isFarmer ? (
-                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">
+                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">
                           {farmerProfile?.verified ? (
                             <BadgeCheck className="h-3 w-3 shrink-0" />
                           ) : (
@@ -552,13 +607,13 @@ export default function Navbar() {
                           </span>
                         </span>
                       ) : (
-                        <span className="block text-[11px] font-medium text-[#1E4D2B]">
+                        <span className="block text-[11px] font-medium text-white">
                           {getRoleLabel(user?.role)}
                         </span>
                       )}
                     </span>
                     <ChevronDown
-                      className={`h-4 w-4 text-[#5A655D] transition-transform ${
+                      className={`h-4 w-4 text-white transition-transform ${
                         profileMenuOpen ? 'rotate-180' : ''
                       }`}
                     />
@@ -758,7 +813,7 @@ export default function Navbar() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex items-center justify-center rounded-xl border border-[#E6E1D6] p-2 text-[#18221B] transition-colors hover:bg-[#EBF2EC] hover:text-[#1E4D2B] md:hidden"
+            className="inline-flex items-center justify-center rounded-xl border border-white/30 p-2 text-white transition-colors hover:bg-white/15 md:hidden"
             aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu'}
           >
             {mobileMenuOpen ? (
@@ -770,7 +825,7 @@ export default function Navbar() {
         </div>
 
         {mobileMenuOpen && (
-          <div className="mt-2 rounded-2xl border border-[#E6E1D6] bg-white p-4 shadow-xs md:hidden">
+          <div className="mt-2 rounded-2xl border border-white/35 bg-[#1E4D2B]/85 p-4 shadow-xs backdrop-blur-lg md:hidden">
             <nav className="flex flex-col gap-1" aria-label="Navigasi seluler">
               {isAdmin ? (
                 <>
@@ -780,8 +835,8 @@ export default function Navbar() {
                       to={item.to}
                       className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                         isAdminLinkActive(item)
-                          ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                          : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                          ? 'bg-white/20 text-white'
+                          : 'text-white hover:bg-white/10'
                       }`}
                     >
                       {item.label}
@@ -796,8 +851,8 @@ export default function Navbar() {
                       to={item.to}
                       className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                         isFarmerLinkActive(item)
-                          ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                          : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                          ? 'bg-white/20 text-white'
+                          : 'text-white hover:bg-white/10'
                       }`}
                     >
                       {item.label}
@@ -810,8 +865,8 @@ export default function Navbar() {
                     to="/dashboard"
                     className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                       isBerandaActive
-                        ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                        : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                        ? 'bg-white/20 text-white'
+                        : 'text-white hover:bg-white/10'
                     }`}
                   >
                     Beranda
@@ -820,8 +875,8 @@ export default function Navbar() {
                     to="/catalog"
                     className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                       isKatalogActive
-                        ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                        : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                        ? 'bg-white/20 text-white'
+                        : 'text-white hover:bg-white/10'
                     }`}
                   >
                     Katalog
@@ -830,8 +885,8 @@ export default function Navbar() {
                     to="/catalog?type=PRE_ORDER"
                     className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                       isTitipTanamActive
-                        ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                        : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                        ? 'bg-white/20 text-white'
+                        : 'text-white hover:bg-white/10'
                     }`}
                   >
                     Titip Tanam
@@ -840,8 +895,8 @@ export default function Navbar() {
                     to="/orders"
                     className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                       isOrdersActive
-                        ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                        : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                        ? 'bg-white/20 text-white'
+                        : 'text-white hover:bg-white/10'
                     }`}
                   >
                     Pesanan Saya
@@ -850,8 +905,8 @@ export default function Navbar() {
                     to="/profile"
                     className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                       isCustomerProfileActive
-                        ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                        : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                        ? 'bg-white/20 text-white'
+                        : 'text-white hover:bg-white/10'
                     }`}
                   >
                     Profil Saya
@@ -866,8 +921,8 @@ export default function Navbar() {
                       onClick={(e) => handlePublicSectionNav(e, item.id)}
                       className={`rounded-xl px-3 py-2.5 text-sm font-semibold ${
                         location.pathname === '/' && activePublicSection === item.id
-                          ? 'bg-[#EBF2EC] text-[#1E4D2B]'
-                          : 'text-[#18221B] hover:bg-[#F7F4EE]'
+                          ? 'bg-white/20 text-white'
+                          : 'text-white hover:bg-white/10'
                       }`}
                     >
                       {item.label}
@@ -877,7 +932,7 @@ export default function Navbar() {
               )}
             </nav>
 
-            <div className="mt-4 border-t border-[#E6E1D6] pt-4">
+            <div className="mt-4 border-t border-white/20 pt-4">
               {isGuest ? (
                 <div className="grid grid-cols-2 gap-2.5">
                   <Link
@@ -895,15 +950,15 @@ export default function Navbar() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex items-center gap-3 rounded-xl bg-[#F7F4EE] p-3">
+                  <div className="flex items-center gap-3 rounded-xl border border-white/20 bg-white/10 p-3">
                     {profileAvatarUrl ? (
                       <img
                         src={profileAvatarUrl}
                         alt={displayName}
-                        className="h-9 w-9 rounded-full border border-[#E6E1D6] object-cover"
+                        className="h-9 w-9 rounded-full border border-white/35 object-cover"
                       />
                     ) : (
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1E4D2B] text-sm font-bold text-white">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-sm font-bold text-white">
                         {isAdmin ? (
                           <ShieldCheck className="h-4 w-4" />
                         ) : (
@@ -912,14 +967,14 @@ export default function Navbar() {
                       </span>
                     )}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-[#18221B]">
+                      <p className="truncate text-sm font-bold text-white">
                         {displayName}
                       </p>
                       <span
                         className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                           isAdmin
-                            ? 'bg-[#1E4D2B] text-white'
-                            : 'bg-[#EBF2EC] text-[#1E4D2B]'
+                            ? 'bg-white/15 text-white'
+                            : 'bg-white/15 text-white'
                         }`}
                       >
                         {isAdmin ? (

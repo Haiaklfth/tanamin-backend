@@ -28,6 +28,8 @@ import { syncProductOwnersFromAdminStock } from '../../utils/ownershipSync';
 import {
   markOrderPaymentApprovedByAdmin,
   markOrderPaymentRejectedByAdmin,
+  getSyncedOrder,
+  parseOrderShipping,
 } from '../../utils/orderSync';
 
 const QUICK_REJECTION_REASONS = [
@@ -377,8 +379,15 @@ export default function AdminPaymentVerify() {
         </div>
       )}
 
-      <div className="rounded-3xl border border-[#1E4D2B] bg-gradient-to-r from-[#1E4D2B] via-[#255934] to-[#42733F] p-6 text-white shadow-xs sm:p-8">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="relative isolate overflow-hidden rounded-3xl border border-[#1E4D2B] bg-[#1E4D2B] p-6 text-white shadow-xs sm:p-8">
+        <img
+          src="/images/hero-farmer.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full object-cover object-[82%_center] sm:object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#163A20]/95 via-[#1E4D2B]/82 to-[#1E4D2B]/60" />
+        <div className="relative z-10 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-[#EBF2EC]">
               <CreditCard className="h-3.5 w-3.5" />
@@ -498,6 +507,9 @@ export default function AdminPaymentVerify() {
               </thead>
               <tbody className="divide-y divide-[#E6E1D6]/70">
                 {filteredPayments.map((payment) => {
+                  const paymentOrderMeta = getSyncedOrder(payment.orderId);
+                  const shippingInfo = parseOrderShipping(paymentOrderMeta?.shippingAddress || payment.order?.shippingAddress);
+                  const isDelivery = paymentOrderMeta?.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
                   const items = payment.order?.items || [];
                   const itemsSummary = items
                     .map(
@@ -530,6 +542,7 @@ export default function AdminPaymentVerify() {
                         <p className="text-xs text-[#5A655D]">
                           {payment.order?.customer?.email || '-'}
                         </p>
+                        <span className="mt-1 inline-flex rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">{isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
                       </td>
                       <td className="max-w-[240px] py-4 pr-4">
                         <p

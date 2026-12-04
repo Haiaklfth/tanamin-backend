@@ -16,13 +16,57 @@ function isSafeAvatarUrl(url) {
   return true;
 }
 
-export function getCustomerProfile(user) {
+function normalizeMapLocation(value, fallbackAddress = '') {
+  const source = value && typeof value === 'object' && !Array.isArray(value)
+    ? value
+    : {};
+
+  return {
+    address:
+      typeof source.address === 'string'
+        ? source.address.trim()
+        : typeof fallbackAddress === 'string'
+          ? fallbackAddress.trim()
+          : '',
+    latitude: source.latitude === undefined || source.latitude === null
+      ? ''
+      : String(source.latitude),
+    longitude: source.longitude === undefined || source.longitude === null
+      ? ''
+      : String(source.longitude),
+    mapsUrl: typeof source.mapsUrl === 'string' && source.mapsUrl.trim()
+      ? source.mapsUrl.trim()
+      : source.latitude && source.longitude
+        ? `https://www.google.com/maps?q=${source.latitude},${source.longitude}`
+        : '',
+    landmark: typeof source.landmark === 'string' && source.landmark.trim()
+      ? source.landmark.trim()
+      : typeof source.pickupNotes === 'string'
+        ? source.pickupNotes.trim()
+        : '',
+    pickupNotes:
+      typeof source.pickupNotes === 'string' ? source.pickupNotes.trim() : '',
+  };
+}
+
+export function getCustomerProfile(userOrId) {
+  const user = userOrId && typeof userOrId === 'object'
+    ? userOrId
+    : { id: userOrId };
   const fallback = {
     fullName: user?.name?.trim() || '',
+    name: user?.name?.trim() || '',
     email: user?.email?.trim() || '',
     phone: '',
+    mapLocation: normalizeMapLocation(null),
+    address: '',
+    latitude: '',
+    longitude: '',
+    mapsUrl: '',
+    landmark: '',
     city: '',
     defaultNotes: '',
+    defaultNote: '',
     avatarDataUrl: '',
     updatedAt: null,
   };
@@ -51,11 +95,33 @@ export function getCustomerProfile(user) {
       fullName:
         typeof parsed.fullName === 'string' && parsed.fullName.trim()
           ? parsed.fullName.trim()
+          : typeof parsed.name === 'string' && parsed.name.trim()
+            ? parsed.name.trim()
           : fallback.fullName,
+      name:
+        typeof parsed.fullName === 'string' && parsed.fullName.trim()
+          ? parsed.fullName.trim()
+          : typeof parsed.name === 'string' && parsed.name.trim()
+            ? parsed.name.trim()
+            : fallback.name,
       email: fallback.email,
       phone: typeof parsed.phone === 'string' ? parsed.phone.trim() : '',
+      mapLocation: normalizeMapLocation({
+        ...(parsed.mapLocation || {}),
+        address: parsed.mapLocation?.address || parsed.address || '',
+        latitude: parsed.mapLocation?.latitude ?? parsed.latitude ?? '',
+        longitude: parsed.mapLocation?.longitude ?? parsed.longitude ?? '',
+        mapsUrl: parsed.mapLocation?.mapsUrl || parsed.mapsUrl || '',
+        landmark: parsed.mapLocation?.landmark || parsed.landmark || '',
+      }, parsed.address),
+      address: parsed.mapLocation?.address || parsed.address || '',
+      latitude: String(parsed.mapLocation?.latitude ?? parsed.latitude ?? ''),
+      longitude: String(parsed.mapLocation?.longitude ?? parsed.longitude ?? ''),
+      mapsUrl: parsed.mapLocation?.mapsUrl || parsed.mapsUrl || '',
+      landmark: parsed.mapLocation?.landmark || parsed.landmark || '',
       city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
       defaultNotes: legacyNotes,
+      defaultNote: legacyNotes,
       avatarDataUrl: isSafeAvatarUrl(parsed.avatarDataUrl)
         ? parsed.avatarDataUrl.trim()
         : '',
@@ -97,6 +163,10 @@ export function saveCustomerProfile(userId, data = {}) {
       data.phone !== undefined
         ? String(data.phone || '').trim()
         : String(existing.phone || '').trim(),
+    mapLocation:
+      data.mapLocation !== undefined
+        ? normalizeMapLocation(data.mapLocation)
+        : normalizeMapLocation(existing.mapLocation, existing.address),
     city:
       data.city !== undefined
         ? String(data.city || '').trim()

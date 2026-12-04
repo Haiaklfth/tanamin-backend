@@ -8,6 +8,8 @@ import RegisterPage from './pages/public/RegisterPage';
 import LoginPage from './pages/public/LoginPage';
 import CatalogPage from './pages/public/CatalogPage';
 import ProductDetailPage from './pages/public/ProductDetailPage';
+import TermsPage from './pages/public/TermsPage';
+import PrivacyPage from './pages/public/PrivacyPage';
 
 import CustomerDashboard from './pages/customer/CustomerDashboard';
 import CheckoutPage from './pages/customer/CheckoutPage';
@@ -38,6 +40,8 @@ export default function App() {
             <Route path="/katalog" element={<CatalogPage />} />
             <Route path="/products/:id" element={<ProductDetailPage />} />
             <Route path="/produk/:id" element={<ProductDetailPage />} />
+            <Route path="/syarat-ketentuan" element={<TermsPage />} />
+            <Route path="/kebijakan-privasi" element={<PrivacyPage />} />
 
             <Route element={<GuestRoute />}>
               <Route path="/login" element={<LoginPage />} />
