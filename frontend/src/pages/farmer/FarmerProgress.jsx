@@ -6,8 +6,12 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Clock,
+  ExternalLink,
+  MapPin,
   MessageCircle,
   Package,
   RefreshCw,
@@ -15,12 +19,15 @@ import {
   ShieldCheck,
   Sprout,
   Trash2,
-  User,
+  Truck,
   X,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import PhotoPlaceholder from '../../components/PhotoPlaceholder';
+import FarmerDeliveryControls, {
+  DeliveryStatusPill,
+} from '../../components/FarmerDeliveryControls';
 import {
   formatHarvestDate,
   formatPickupSchedule,
@@ -32,7 +39,6 @@ import {
   loadFarmerProfile,
   saveCropProgressLog,
 } from '../../utils/farmerHelpers';
-import FarmerDeliveryControls from '../../components/FarmerDeliveryControls';
 import {
   MEDIA_UPDATED_EVENT,
   compressImageToDataUrl,
@@ -46,6 +52,7 @@ import {
 } from '../../utils/locationSync';
 import { isProductOwnedByUser } from '../../utils/ownershipSync';
 import {
+  DELIVERY_TRACKING_UPDATED_EVENT,
   ORDER_STATUS,
   ORDER_SYNC_UPDATED_EVENT,
   PAYMENT_STATUS,
@@ -60,6 +67,9 @@ import {
   buildWhatsAppUrl,
   getCustomerPhone,
 } from '../../utils/whatsappSync';
+
+const INITIAL_VISIBLE_BUYERS = 3;
+const INITIAL_VISIBLE_LOGS = 4;
 
 const PLANT_CONDITIONS = [
   {
@@ -84,26 +94,18 @@ const PLANT_CONDITIONS = [
   },
 ];
 
-const ORDER_ROW_BADGE = {
-  [ORDER_STATUS.PERLU_DIPROSES]: {
-    label: 'Masa Tanam / Diproses',
-    className: 'bg-amber-50 text-amber-800 border border-amber-200',
-  },
-  [ORDER_STATUS.SIAP_DIAMBIL]: {
-    label: 'Siap Diambil di Kebun',
-    className: 'bg-[#EBF2EC] text-[#1E4D2B] border border-[#1E4D2B]/25',
-  },
-  [ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI]: {
-    label: 'Menunggu Konfirmasi Penerimaan Pembeli',
-    className: 'bg-[#F7F4EE] text-[#1E4D2B] border border-[#1E4D2B]/30',
-  },
-};
+function formatShortOrderCode(orderId) {
+  const str = String(orderId || '').trim();
+  if (!str) return '#-';
+  return str.length > 6 ? `#...${str.slice(-6)}` : `#${str}`;
+}
 
 export default function FarmerProgress() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const focusedProductId = searchParams.get('productId') || '';
   const photoInputRef = useRef(null);
+  const timelineTopRef = useRef(null);
 
   const [profile, setProfile] = useState(() => loadFarmerProfile(user));
   const [approvedOwnedPreOrders, setApprovedOwnedPreOrders] = useState([]);
@@ -114,6 +116,9 @@ export default function FarmerProgress() {
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [syncTick, setSyncTick] = useState(0);
+
+  const [expandedBuyersByProject, setExpandedBuyersByProject] = useState({});
+  const [visibleLogCount, setVisibleLogCount] = useState(INITIAL_VISIBLE_LOGS);
 
   const [editingProjectId, setEditingProjectId] = useState('');
   const [condition, setCondition] = useState(PLANT_CONDITIONS[0].value);
@@ -200,6 +205,10 @@ export default function FarmerProgress() {
     };
 
     window.addEventListener(ORDER_SYNC_UPDATED_EVENT, refreshVerifiedOrders);
+    window.addEventListener(
+      DELIVERY_TRACKING_UPDATED_EVENT,
+      refreshVerifiedOrders,
+    );
     window.addEventListener(LOCATION_UPDATED_EVENT, refreshVerifiedOrders);
     window.addEventListener(MEDIA_UPDATED_EVENT, refreshVerifiedOrders);
     window.addEventListener(CROP_PROGRESS_UPDATED_EVENT, refreshVerifiedOrders);
@@ -207,6 +216,10 @@ export default function FarmerProgress() {
     return () => {
       window.removeEventListener(
         ORDER_SYNC_UPDATED_EVENT,
+        refreshVerifiedOrders,
+      );
+      window.removeEventListener(
+        DELIVERY_TRACKING_UPDATED_EVENT,
         refreshVerifiedOrders,
       );
       window.removeEventListener(LOCATION_UPDATED_EVENT, refreshVerifiedOrders);
@@ -275,6 +288,12 @@ export default function FarmerProgress() {
     const activeIds = new Set(activeProjects.map((item) => String(item.id)));
     return loadCropProgressLogs(user.id, activeIds, { includeArchived: false });
   }, [user?.id, activeProjects, syncTick]);
+
+  const displayedLogs = useMemo(
+    () => progressLogs.slice(0, visibleLogCount),
+    [progressLogs, visibleLogCount],
+  );
+  const remainingLogsCount = Math.max(0, progressLogs.length - visibleLogCount);
 
   const latestProgressByProject = useMemo(() => {
     const map = new Map();
@@ -390,8 +409,8 @@ export default function FarmerProgress() {
       setEditingProjectId('');
       showToast(
         promotedCount > 0
-          ? `Progres "${activeEditingProject.name}" mencapai 100% (Siap Panen)! ${promotedCount} pesanan pembeli kini berstatus "Siap Diambil di Kebun".`
-          : `Progres "${activeEditingProject.name}" mencapai 100% (Siap Panen). Anda kini dapat mengonfirmasi saat panen diambil pembeli.`,
+          ? `Progres "${activeEditingProject.name}" mencapai 100% (Siap Panen)! ${promotedCount} pesanan pembeli kini siap diproses pengambilan atau pengantarannya.`
+          : `Progres "${activeEditingProject.name}" mencapai 100% (Siap Panen). Anda kini dapat memproses pengambilan atau pengantaran pembeli.`,
       );
     } else {
       showToast(
@@ -400,7 +419,7 @@ export default function FarmerProgress() {
     }
   };
 
-  const handleConfirmPickedUpByBuyer = (order, projectName) => {
+  const handleConfirmPickedUpByBuyer = (order, projectName, isDelivery = false) => {
     if (order.orderStatus !== ORDER_STATUS.SIAP_DIAMBIL) return;
     const currentProfile = loadFarmerProfile(user);
     const updated = advanceFarmerOrderStatus(order.id, user, currentProfile);
@@ -409,7 +428,9 @@ export default function FarmerProgress() {
     setVerifiedOrders(getFarmerVerifiedOrders(user, currentProfile));
     setSyncTick((t) => t + 1);
     showToast(
-      `Panen pesanan #${order.id} (${projectName}) ditandai sudah diambil pembeli. Menunggu konfirmasi penerimaan di akun Pembeli.`,
+      isDelivery
+        ? `Panen pesanan ${formatShortOrderCode(order.id)} (${projectName}) ditandai sudah dikirim / tiba. Menunggu konfirmasi penerimaan di akun Pembeli.`
+        : `Panen pesanan ${formatShortOrderCode(order.id)} (${projectName}) ditandai sudah diambil pembeli. Menunggu konfirmasi penerimaan di akun Pembeli.`,
     );
   };
 
@@ -442,7 +463,7 @@ export default function FarmerProgress() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
       {toast && (
         <div
           role="status"
@@ -479,8 +500,8 @@ export default function FarmerProgress() {
             <p className="mt-1 text-sm text-[#5A655D]">
               Kirim kabar perkembangan tanaman khusus untuk proyek Titip Tanam
               yang pembayarannya sudah terverifikasi Admin. Saat progres
-              mencapai <strong>100% (Siap Panen)</strong>, status pesanan
-              pembeli otomatis menjadi <strong>Siap Diambil di Kebun</strong>.
+              mencapai <strong>100% (Siap Panen)</strong>, pesanan pembeli siap
+              diproses untuk pengambilan atau pengantaran.
             </p>
           </div>
 
@@ -600,8 +621,9 @@ export default function FarmerProgress() {
               </div>
               {percentage >= 100 && (
                 <p className="mt-3 rounded-xl border border-[#1E4D2B]/20 bg-[#EBF2EC] px-3.5 py-2 text-xs font-semibold text-[#1E4D2B]">
-                  Menyimpan progres 100% akan otomatis mengubah status pesanan
-                  pembeli menjadi &ldquo;Siap Diambil di Kebun&rdquo;.
+                  Menyimpan progres 100% akan menandai tanaman siap panen agar
+                  pengambilan di kebun atau pengantaran pembeli dapat segera
+                  diproses.
                 </p>
               )}
             </div>
@@ -697,7 +719,7 @@ export default function FarmerProgress() {
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {percentage >= 100 || condition === 'Siap Panen'
-                  ? 'Simpan 100% & Tandai Siap Diambil'
+                  ? 'Simpan 100% & Tandai Siap Panen'
                   : 'Simpan Riwayat Progres'}
               </button>
               {buildProgressWhatsAppUrl() ? (
@@ -738,8 +760,8 @@ export default function FarmerProgress() {
               </div>
               <p className="mt-1 text-sm text-[#5A655D]">
                 Perbarui perkembangan tanaman hingga <strong>100%</strong> dan
-                konfirmasi pengambilan hasil panen Titip Tanam di kebun langsung
-                dari halaman ini.
+                proses pengambilan di kebun atau pengantaran hasil panen Titip
+                Tanam langsung dari halaman ini.
               </p>
             </div>
             <div className="flex items-center gap-2.5">
@@ -750,16 +772,16 @@ export default function FarmerProgress() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari proyek atau pembeli..."
-                  className="w-full rounded-xl border border-[#E6E1D6] bg-white py-2 pr-8 pl-10 text-sm text-[#18221B] placeholder:text-[#5A655D]/70 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
+                  className="w-full rounded-xl border border-[#E6E1D6] bg-white py-2.5 pr-8 pl-10 text-sm text-[#18221B] placeholder:text-[#5A655D]/70 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
                 />
               </div>
               <button
                 type="button"
                 onClick={loadProjects}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2 text-xs font-bold text-[#18221B] hover:border-[#1E4D2B] hover:text-[#1E4D2B]"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2.5 text-xs font-bold text-[#18221B] hover:border-[#1E4D2B] hover:text-[#1E4D2B]"
                 aria-label="Segarkan daftar proyek"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -771,18 +793,18 @@ export default function FarmerProgress() {
             </div>
           )}
 
-          <div className="mt-6 space-y-5">
+          <div className="mt-6 space-y-6">
             {loading ? (
               [1, 2].map((skeleton) => (
                 <div
                   key={skeleton}
-                  className="rounded-2xl border border-[#E6E1D6] bg-white p-5 shadow-xs"
+                  className="rounded-3xl border border-[#E6E1D6] bg-white p-5 shadow-xs sm:p-6"
                 >
-                  <div className="flex gap-5">
-                    <div className="h-28 w-40 animate-pulse rounded-xl bg-[#EAE5DC]" />
-                    <div className="flex-1 space-y-2.5">
-                      <div className="h-5 w-1/2 animate-pulse rounded bg-[#EAE5DC]" />
-                      <div className="h-3.5 w-1/3 animate-pulse rounded bg-[#F7F4EE]" />
+                  <div className="flex flex-col gap-5 md:flex-row">
+                    <div className="h-40 w-full animate-pulse rounded-2xl bg-[#EAE5DC] md:h-36 md:w-44" />
+                    <div className="flex-1 space-y-3">
+                      <div className="h-6 w-1/2 animate-pulse rounded bg-[#EAE5DC]" />
+                      <div className="h-16 w-full animate-pulse rounded-xl bg-[#F7F4EE]" />
                       <div className="h-2.5 w-full animate-pulse rounded-full bg-[#EBF2EC]" />
                     </div>
                   </div>
@@ -831,9 +853,31 @@ export default function FarmerProgress() {
                   hasReadyOrder || project.allOrdersWaitingBuyer
                     ? Math.max(100, rawPercent)
                     : rawPercent;
+                const isHarvestReady = currentPercent >= 100;
+                const needsProgressUpdate =
+                  !project.allOrdersWaitingBuyer &&
+                  (currentPercent < 100 || project.processingOrders.length > 0);
                 const isFocused =
                   focusedProductId &&
                   String(project.id) === String(focusedProductId);
+
+                const showAllBuyers = Boolean(
+                  expandedBuyersByProject[project.id],
+                );
+                const hasExtraBuyers =
+                  project.activeOrders.length > INITIAL_VISIBLE_BUYERS;
+                const visibleOrders = showAllBuyers
+                  ? project.activeOrders
+                  : project.activeOrders.slice(0, INITIAL_VISIBLE_BUYERS);
+
+                const cardPhoto =
+                  getProgressPhoto(latest?.id) ||
+                  latest?.photoPreview ||
+                  getProductPhoto({
+                    productId: project.id,
+                    productName: project.name,
+                    imageUrl: project.imageUrl,
+                  });
 
                 return (
                   <article
@@ -845,150 +889,206 @@ export default function FarmerProgress() {
                         : 'border-[#E6E1D6] hover:border-[#1E4D2B]/30'
                     }`}
                   >
-                    <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
-                      <div className="w-full shrink-0 sm:w-48">
-                        {(() => {
-                          const cardPhoto =
-                            getProgressPhoto(latest?.id) ||
-                            latest?.photoPreview ||
-                            getProductPhoto({
-                              productId: project.id,
-                              productName: project.name,
-                              imageUrl: project.imageUrl,
-                            });
-                          return cardPhoto ? (
-                            <img
-                              src={cardPhoto}
-                              alt={project.name}
-                              className="h-32 w-full rounded-xl border border-[#E6E1D6] object-cover"
-                            />
-                          ) : (
-                            <PhotoPlaceholder
-                              tone="green"
-                              icon="sprout"
-                              label={project.name}
-                              className="h-32 w-full rounded-xl"
-                              iconClassName="h-7 w-7"
-                            />
-                          );
-                        })()}
+                    <div className="flex flex-col gap-5 p-5 sm:p-6 md:flex-row">
+                      <div className="w-full shrink-0 md:w-44">
+                        {cardPhoto ? (
+                          <img
+                            src={cardPhoto}
+                            alt={project.name}
+                            className="h-40 w-full rounded-2xl border border-[#E6E1D6] object-cover md:h-36 md:w-44"
+                          />
+                        ) : (
+                          <PhotoPlaceholder
+                            tone="green"
+                            icon="sprout"
+                            label={project.name}
+                            className="h-40 w-full rounded-2xl md:h-36 md:w-44"
+                            iconClassName="h-8 w-8"
+                          />
+                        )}
                       </div>
 
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1E4D2B]">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <h2 className="font-display text-xl font-bold tracking-tight text-[#1B2A1E] sm:text-2xl">
+                                {project.name}
+                              </h2>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                                  project.allOrdersWaitingBuyer
+                                    ? 'border border-[#1E4D2B]/25 bg-[#F7F4EE] text-[#1E4D2B]'
+                                    : isHarvestReady
+                                      ? 'bg-[#1E4D2B] text-white'
+                                      : 'border border-[#1E4D2B]/20 bg-[#EBF2EC] text-[#1E4D2B]'
+                                }`}
+                              >
+                                <Sprout className="h-3.5 w-3.5 shrink-0" />
                                 {project.allOrdersWaitingBuyer
-                                  ? 'Menunggu Konfirmasi Pembeli'
-                                  : hasReadyOrder || currentPercent >= 100
-                                    ? 'Siap Panen / Diambil'
-                                    : 'Sedang Berjalan'}
-                              </span>
-                              <span className="rounded-full border border-[#1E4D2B]/20 bg-[#F7F4EE] px-2.5 py-0.5 text-[11px] font-bold text-[#18221B] tabular-nums">
-                                {project.activeOrderCount} Pesanan Aktif •{' '}
-                                {project.totalBookedSlots} Slot Terpesan
-                              </span>
-                              <span className="text-xs text-[#5A655D] tabular-nums">
-                                Sisa slot: {project.stock}
+                                  ? 'Menunggu Pembeli'
+                                  : isHarvestReady
+                                    ? 'Siap Panen'
+                                    : 'Sedang Ditanam'}
                               </span>
                             </div>
-                            <h2 className="font-display mt-1.5 text-lg font-extrabold tracking-tight text-[#18221B]">
-                              {project.name}
-                            </h2>
                           </div>
 
-                          <span className="font-display text-lg font-extrabold text-[#1E4D2B] tabular-nums">
+                          <span className="font-display shrink-0 text-2xl font-bold text-[#1E4D2B] tabular-nums">
                             {currentPercent}%
                           </span>
                         </div>
 
-                        <div className="mt-2 space-y-1 text-xs text-[#5A655D]">
-                          <p className="flex items-center gap-1.5 tabular-nums">
-                            <Calendar className="h-3.5 w-3.5 text-[#1E4D2B]" />
-                            Estimasi Panen:{' '}
-                            <strong className="text-[#18221B]">
-                              {formatHarvestDate(
-                                project.estimatedHarvest,
-                                'long',
-                              )}
-                            </strong>
-                          </p>
-                          <p>
-                            Kondisi Terakhir:{' '}
-                            <strong className="text-[#18221B]">
-                              {latest?.condition || 'Belum ada pembaruan'}
-                            </strong>
-                          </p>
-                          {latest?.note && (
-                            <p className="line-clamp-1">
-                              Catatan Terakhir: &ldquo;{latest.note}&rdquo;
+                        <div className="grid grid-cols-1 gap-3 rounded-xl bg-[#F7F4EE] p-3 sm:grid-cols-3">
+                          <div>
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5A655D]">
+                              Estimasi Panen
                             </p>
-                          )}
-                        </div>
-
-                        <div className="mt-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#EBF2EC]">
-                            <div
-                              className="h-full rounded-full bg-[#1E4D2B] transition-all duration-300"
-                              style={{ width: `${currentPercent}%` }}
-                            />
+                            <p className="mt-0.5 flex items-center gap-1.5 text-sm font-bold text-[#18221B] tabular-nums">
+                              <Calendar className="h-3.5 w-3.5 shrink-0 text-[#1E4D2B]" />
+                              <span>
+                                {formatHarvestDate(
+                                  project.estimatedHarvest,
+                                  'long',
+                                )}
+                              </span>
+                            </p>
                           </div>
 
-                          {project.allOrdersWaitingBuyer ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#1E4D2B]/25 bg-[#F7F4EE] px-4 py-2 text-xs font-bold text-[#1E4D2B]">
-                              <Clock className="h-3.5 w-3.5" />
-                              Menunggu Konfirmasi Penerimaan Pembeli
-                            </span>
-                          ) : currentPercent >= 100 &&
-                            project.readyOrders.length === 1 &&
-                            project.processingOrders.length === 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleConfirmPickedUpByBuyer(
-                                  project.readyOrders[0],
-                                  project.name,
-                                )
-                              }
-                              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#163A20]"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Konfirmasi Panen Sudah Diambil Pembeli
-                            </button>
-                          ) : currentPercent < 100 ||
-                            project.processingOrders.length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenUpdateForm(project)}
-                              className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#1E4D2B] px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
-                            >
-                              Perbarui Progres
-                            </button>
-                          ) : null}
+                          <div>
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5A655D]">
+                              Kondisi Lahan
+                            </p>
+                            <p className="mt-0.5 text-sm font-bold text-[#18221B]">
+                              {latest?.condition ||
+                                (isHarvestReady
+                                  ? 'Siap Panen'
+                                  : 'Belum ada pembaruan')}
+                            </p>
+                          </div>
+
+                          <div>
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5A655D]">
+                              Slot Terpesan
+                            </p>
+                            <p className="mt-0.5 text-sm font-bold text-[#18221B] tabular-nums">
+                              {project.activeOrderCount} Pesanan •{' '}
+                              {project.totalBookedSlots} Slot
+                            </p>
+                            <p className="text-[11px] text-[#5A655D] tabular-nums">
+                              Sisa slot: {project.stock}
+                            </p>
+                          </div>
+                        </div>
+
+                        {latest?.note && (
+                          <p className="line-clamp-2 text-xs leading-relaxed text-[#5A655D]">
+                            <strong className="text-[#18221B]">
+                              Catatan Terakhir:
+                            </strong>{' '}
+                            &ldquo;{latest.note}&rdquo;
+                          </p>
+                        )}
+
+                        <div className="space-y-2.5 pt-1">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#E6E1D6]">
+                              <div
+                                className="h-full rounded-full bg-[#1E4D2B] transition-all duration-300"
+                                style={{ width: `${currentPercent}%` }}
+                              />
+                            </div>
+
+                            {needsProgressUpdate && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenUpdateForm(project)}
+                                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                              >
+                                <Sprout className="h-4 w-4 shrink-0" />
+                                <span>Perbarui Progres Tanam</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {!needsProgressUpdate && (
+                            <div className="flex items-start gap-2 rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E4D2B]">
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                              <p className="font-medium">
+                                {project.allOrdersWaitingBuyer
+                                  ? 'Seluruh pesanan proyek ini sudah dikonfirmasi dan sedang menunggu konfirmasi penerimaan dari pembeli.'
+                                  : 'Tanaman sudah siap panen (100%). Silakan proses pengambilan atau pengantaran pembeli di bawah ini.'}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="border-t border-[#E6E1D6] bg-[#F7F4EE]/55 px-5 py-4 sm:px-6">
-                      <p className="text-xs font-bold uppercase tracking-wide text-[#5A655D]">
-                        Pesanan Pembeli Aktif ({project.activeOrderCount})
-                      </p>
-                      <div className="mt-2.5 space-y-2.5">
-                        {project.activeOrders.map((order) => {
-                          const shippingInfo = parseOrderShipping(order.shippingAddress);
-                          const isDelivery = order.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
-                          const destinationMapUrl = shippingInfo.mapsUrl || (shippingInfo.latitude && shippingInfo.longitude ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}` : '');
-                          const rowBadge =
-                            ORDER_ROW_BADGE[order.orderStatus] ||
-                            ORDER_ROW_BADGE[ORDER_STATUS.PERLU_DIPROSES];
+                    <div className="space-y-3 border-t border-[#ECE7DC] bg-[#FAF8F4] p-5 sm:p-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-display text-sm font-bold tracking-tight text-[#18221B] tabular-nums sm:text-base">
+                          Daftar Pembeli yang Menunggu Panen (
+                          {project.activeOrderCount})
+                        </h3>
+
+                        {hasExtraBuyers && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedBuyersByProject((prev) => ({
+                                ...prev,
+                                [project.id]: !prev[project.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/25 bg-white px-3 py-1 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                          >
+                            <span>
+                              {showAllBuyers
+                                ? 'Ringkas Pembeli'
+                                : `Tampilkan Semua Pembeli (${project.activeOrders.length})`}
+                            </span>
+                            {showAllBuyers ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        {visibleOrders.map((order) => {
+                          const shippingInfo = parseOrderShipping(
+                            order.shippingAddress,
+                          );
+                          const isDelivery =
+                            order.deliveryMethod === 'DELIVERY' ||
+                            shippingInfo.method === 'DELIVERY';
+                          const destinationMapUrl =
+                            shippingInfo.mapsUrl ||
+                            (shippingInfo.latitude && shippingInfo.longitude
+                              ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}`
+                              : '');
+                          const isCompleted =
+                            order.orderStatus === ORDER_STATUS.COMPLETED ||
+                            order.status === ORDER_STATUS.COMPLETED;
+                          const isWaitingBuyer =
+                            order.orderStatus ===
+                            ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI;
+                          const isOrderReady =
+                            order.orderStatus === ORDER_STATUS.SIAP_DIAMBIL;
+                          const shortOrderCode = formatShortOrderCode(order.id);
+
                           const customerPhone = getCustomerPhone({
                             customerId: order.customerId,
                             order,
                           });
                           const waHref = buildWhatsAppUrl({
                             phone: customerPhone,
-                            type: isDelivery ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
+                            type: isDelivery
+                              ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE
+                              : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
                             payload: {
                               buyerName: order.customerName || 'Pembeli',
                               farmerName:
@@ -1007,99 +1107,184 @@ export default function FarmerProgress() {
                           return (
                             <div
                               key={order.id}
-                              className="flex flex-col justify-between gap-3 rounded-2xl border border-[#E6E1D6] bg-white px-4 py-3 sm:flex-row sm:items-center"
+                              className="space-y-3.5 rounded-2xl border border-[#E6E1D6] bg-white p-4 sm:p-5"
                             >
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                  <span className="font-mono font-bold text-[#18221B] tabular-nums">
-                                    #{order.id}
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 font-bold text-[#18221B]">
-                                    <User className="h-3.5 w-3.5 text-[#1E4D2B]" />
+                              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h4 className="font-display text-base font-semibold tracking-tight text-[#1B2A1E] sm:text-lg">
                                     {order.customerName}
-                                  </span>
-                                  <span className="rounded-full bg-[#EBF2EC] px-2 py-0.5 font-bold text-[#1E4D2B] tabular-nums">
+                                  </h4>
+                                  <span className="rounded-full bg-[#EBF2EC] px-2.5 py-0.5 text-xs font-bold text-[#1E4D2B] tabular-nums">
                                     {order.quantity} Slot
                                   </span>
-                                  <span className="rounded-full border border-[#1E4D2B]/20 bg-white px-2 py-0.5 font-bold text-[#1E4D2B]">{isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
                                   <span
-                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${rowBadge.className}`}
+                                    className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-bold ${
+                                      isDelivery
+                                        ? 'border border-[#1E4D2B]/25 bg-[#1E4D2B] text-white'
+                                        : 'border border-[#1E4D2B]/25 bg-[#F7F4EE] text-[#1E4D2B]'
+                                    }`}
                                   >
-                                    {rowBadge.label}
+                                    {isDelivery ? (
+                                      <>
+                                        <Truck className="h-3 w-3 shrink-0" />
+                                        Diantar ke Alamat
+                                      </>
+                                    ) : (
+                                      <>
+                                        <MapPin className="h-3 w-3 shrink-0" />
+                                        Ambil di Kebun
+                                      </>
+                                    )}
                                   </span>
                                 </div>
-                                {isDelivery && (
-                                  <div className="text-[11px] text-[#5A655D]">
-                                    <p><strong className="text-[#18221B]">Alamat:</strong> {shippingInfo.address || 'Tidak tersedia'}</p>
-                                    {shippingInfo.landmark && <p>Patokan: {shippingInfo.landmark}</p>}
-                                    {destinationMapUrl && <a href={destinationMapUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-[#1E4D2B] underline">Buka Pin Alamat Pembeli (Maps)</a>}
-                                  </div>
-                                )}
-                                {order.pickupSchedule && (
-                                  <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5A655D] tabular-nums">
-                                    <Calendar className="h-3 w-3 text-[#1E4D2B]" />
-                                    Estimasi Kedatangan:{' '}
+
+                                <span
+                                  title={`ID Lengkap: #${order.id}`}
+                                  className="rounded-lg border border-[#E6E1D6] bg-[#F7F4EE] px-2.5 py-1 font-mono text-xs font-bold text-[#18221B] tabular-nums"
+                                >
+                                  {shortOrderCode}
+                                </span>
+                              </div>
+
+                              {isDelivery ? (
+                                <div className="space-y-2 rounded-xl bg-[#F7F4EE] p-3.5">
+                                  {order.paymentStatus ===
+                                    PAYMENT_STATUS.APPROVED && (
+                                    <div>
+                                      <DeliveryStatusPill
+                                        orderId={order.id}
+                                        isCompleted={isCompleted}
+                                      />
+                                    </div>
+                                  )}
+                                  <p className="text-sm leading-relaxed text-[#2C3A2F]">
                                     <strong className="text-[#18221B]">
+                                      Alamat:
+                                    </strong>{' '}
+                                    {shippingInfo.address || 'Tidak tersedia'}
+                                  </p>
+                                  {shippingInfo.landmark && (
+                                    <p className="text-xs text-[#5A655D]">
+                                      <strong className="text-[#18221B]">
+                                        Patokan:
+                                      </strong>{' '}
+                                      {shippingInfo.landmark}
+                                    </p>
+                                  )}
+                                  {destinationMapUrl && (
+                                    <div className="pt-0.5">
+                                      <a
+                                        href={destinationMapUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E4D2B]/25 bg-white px-3 py-1.5 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                                      >
+                                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                        <span>Buka Peta Alamat</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                      </a>
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="space-y-1.5 rounded-xl bg-[#F7F4EE] px-3.5 py-2.5 text-sm text-[#3F4E42]">
+                                  <p className="leading-relaxed">
+                                    <strong className="text-[#18221B]">
+                                      Status:
+                                    </strong>{' '}
+                                    {isWaitingBuyer
+                                      ? 'Sudah dikonfirmasi petani — Menunggu konfirmasi penerimaan dari pembeli.'
+                                      : isOrderReady || isHarvestReady
+                                        ? 'Siap Diambil di Kebun — Pembeli akan datang langsung ke lokasi kebun.'
+                                        : 'Menunggu panen selesai (100%) sebelum diambil di kebun.'}
+                                  </p>
+                                  {order.pickupSchedule && (
+                                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#18221B] tabular-nums">
+                                      <Calendar className="h-3.5 w-3.5 text-[#1E4D2B]" />
+                                      Estimasi Kedatangan:{' '}
                                       {formatPickupSchedule(
                                         order.pickupSchedule,
                                         { includeYear: false },
                                       )}
-                                    </strong>
-                                  </p>
-                                )}
-                              </div>
+                                    </p>
+                                  )}
+                                </div>
+                              )}
 
-                              <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                                {isDelivery && order.paymentStatus === PAYMENT_STATUS.APPROVED && <FarmerDeliveryControls orderId={order.id} onSaved={showToast} />}
-                                {order.orderStatus ===
-                                ORDER_STATUS.SIAP_DIAMBIL ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleConfirmPickedUpByBuyer(
-                                        order,
-                                        project.name,
-                                      )
-                                    }
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    Konfirmasi Panen Sudah Diambil Pembeli
-                                  </button>
-                                ) : order.orderStatus ===
-                                  ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-3 py-1 text-[11px] font-semibold text-[#5A655D]">
-                                    <Clock className="h-3 w-3 text-[#1E4D2B]" />
-                                    Menunggu Konfirmasi Penerimaan Pembeli
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] font-medium text-[#5A655D]">
-                                    Perbarui progres hingga 100% saat siap panen
-                                  </span>
-                                )}
+                              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#ECE7DC] pt-3.5">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  {waHref ? (
+                                    <a
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#1E4D2B]/25 bg-white px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                                    >
+                                      <MessageCircle className="h-4 w-4 shrink-0" />
+                                      <span>Chat WhatsApp</span>
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="inline-flex cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]"
+                                    >
+                                      <MessageCircle className="h-4 w-4 shrink-0 opacity-60" />
+                                      <span>WA Belum Tersedia</span>
+                                    </button>
+                                  )}
 
-                                {waHref ? (
-                                  <a
-                                    href={waHref}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EBF2EC] text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
-                                    aria-label={`Hubungi ${order.customerName} via WhatsApp`}
-                                    title={`Chat WhatsApp ${order.customerName}`}
-                                  >
-                                    <MessageCircle className="h-4 w-4" />
-                                  </a>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-full border border-[#E6E1D6] bg-[#F7F4EE] text-[#5A655D]/50"
-                                    title="Nomor WhatsApp pembeli belum tersedia"
-                                    aria-label="Nomor WhatsApp pembeli belum tersedia"
-                                  >
-                                    <MessageCircle className="h-4 w-4" />
-                                  </button>
-                                )}
+                                  {isDelivery &&
+                                    order.paymentStatus ===
+                                      PAYMENT_STATUS.APPROVED &&
+                                    !isCompleted && (
+                                      <FarmerDeliveryControls
+                                        orderId={order.id}
+                                        orderCode={shortOrderCode}
+                                        buyerName={order.customerName}
+                                        address={shippingInfo.address}
+                                        landmark={shippingInfo.landmark}
+                                        mapsUrl={destinationMapUrl}
+                                        isCompleted={isCompleted}
+                                        triggerOnly
+                                        buttonLabel="Update Pengantaran"
+                                        buttonClassName="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#DDE9DF]"
+                                        onSaved={showToast}
+                                      />
+                                    )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  {isWaitingBuyer ? (
+                                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]">
+                                      <Clock className="h-3.5 w-3.5 shrink-0 text-[#1E4D2B]" />
+                                      <span>Menunggu Konfirmasi Pembeli</span>
+                                    </span>
+                                  ) : isOrderReady ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleConfirmPickedUpByBuyer(
+                                          order,
+                                          project.name,
+                                          isDelivery,
+                                        )
+                                      }
+                                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-center text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20]"
+                                    >
+                                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                      <span>
+                                        {isDelivery
+                                          ? 'Konfirmasi Panen Sudah Dikirim / Tiba'
+                                          : 'Konfirmasi Sudah Diambil Pembeli'}
+                                      </span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs font-medium text-[#5A655D]">
+                                      Perbarui progres hingga 100% dulu
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
@@ -1114,8 +1299,11 @@ export default function FarmerProgress() {
         </div>
       )}
 
-      <section className="mt-12 rounded-3xl border border-[#E6E1D6] bg-white p-6 shadow-xs sm:p-7">
-        <div className="flex items-center justify-between gap-3 border-b border-[#E6E1D6] pb-4">
+      <section
+        ref={timelineTopRef}
+        className="mt-8 scroll-mt-24 rounded-3xl border border-[#E6E1D6] bg-white p-5 shadow-xs sm:mt-10 sm:p-7"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E1D6] pb-4">
           <div>
             <h2 className="font-display text-lg font-extrabold tracking-tight text-[#18221B]">
               Timeline Riwayat Progres Tanam
@@ -1137,66 +1325,107 @@ export default function FarmerProgress() {
               : 'Belum ada riwayat progres tanam yang disimpan. Pilih proyek Titip Tanam aktif di atas untuk mulai mencatat perkembangan lahan.'}
           </p>
         ) : (
-          <ol className="mt-6 space-y-5">
-            {progressLogs.map((log, index) => {
-              const isLast = index === progressLogs.length - 1;
-              return (
-                <li key={log.id} className="relative flex gap-4">
-                  {!isLast && (
-                    <span
-                      className="absolute top-8 left-3.5 h-[calc(100%-1rem)] w-0.5 bg-[#E6E1D6]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1E4D2B] text-white">
-                    <Sprout className="h-3.5 w-3.5" />
-                  </span>
+          <>
+            <ol className="mt-6 space-y-5">
+              {displayedLogs.map((log, index) => {
+                const isLast = index === displayedLogs.length - 1;
+                const logPhoto = getProgressPhoto(log.id) || log.photoPreview;
+                return (
+                  <li key={log.id} className="relative flex gap-4">
+                    {!isLast && (
+                      <span
+                        className="absolute top-8 left-3.5 h-[calc(100%-1rem)] w-0.5 bg-[#E6E1D6]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1E4D2B] text-white">
+                      <Sprout className="h-3.5 w-3.5" />
+                    </span>
 
-                  <div className="flex-1 rounded-2xl border border-[#E6E1D6] bg-[#F7F4EE]/60 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-sm font-extrabold tracking-tight text-[#18221B]">
-                          {log.productName}
-                        </h3>
-                        <span className="rounded-full bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1E4D2B]">
-                          {log.condition}
-                        </span>
-                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E4D2B] ring-1 ring-[#E6E1D6] tabular-nums">
-                          {log.percentage}%
+                    <div className="min-w-0 flex-1 rounded-2xl border border-[#E6E1D6] bg-[#F7F4EE]/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display text-sm font-extrabold tracking-tight text-[#18221B]">
+                            {log.productName}
+                          </h3>
+                          <span className="rounded-full bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1E4D2B]">
+                            {log.condition}
+                          </span>
+                          <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#1E4D2B] ring-1 ring-[#E6E1D6] tabular-nums">
+                            {log.percentage}%
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-xs text-[#5A655D] tabular-nums">
+                          <Clock className="h-3.5 w-3.5" />
+                          {new Date(log.createdAt).toLocaleString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-xs text-[#5A655D] tabular-nums">
-                        <Clock className="h-3.5 w-3.5" />
-                        {new Date(log.createdAt).toLocaleString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
 
-                    <p className="mt-2 text-xs leading-relaxed text-[#5A655D] sm:text-sm">
-                      {log.note}
-                    </p>
+                      <p className="mt-2 text-xs leading-relaxed text-[#5A655D] sm:text-sm">
+                        {log.note}
+                      </p>
 
-                    {(() => {
-                      const logPhoto =
-                        getProgressPhoto(log.id) || log.photoPreview;
-                      return logPhoto ? (
+                      {logPhoto && (
                         <img
                           src={logPhoto}
                           alt={`Dokumentasi ${log.productName}`}
-                          className="mt-3 h-36 w-56 rounded-xl border border-[#E6E1D6] object-cover"
+                          className="mt-3 h-36 w-full max-w-xs rounded-xl border border-[#E6E1D6] object-cover"
                         />
-                      ) : null;
-                    })()}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+
+            {progressLogs.length > INITIAL_VISIBLE_LOGS && (
+              <div className="mt-6 flex flex-col items-center gap-3 border-t border-[#E6E1D6] pt-5 text-center">
+                <p className="text-xs font-semibold text-[#5A655D] tabular-nums">
+                  Menampilkan {displayedLogs.length} dari {progressLogs.length}{' '}
+                  catatan riwayat
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  {remainingLogsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleLogCount((prev) => prev + INITIAL_VISIBLE_LOGS)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                    >
+                      <span>
+                        Lihat Riwayat Lainnya ({remainingLogsCount} tersisa)
+                      </span>
+                      <ChevronDown className="h-4 w-4 shrink-0" />
+                    </button>
+                  )}
+
+                  {visibleLogCount > INITIAL_VISIBLE_LOGS && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVisibleLogCount(INITIAL_VISIBLE_LOGS);
+                        timelineTopRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-4 py-2 text-xs font-bold text-[#5A655D] transition-colors hover:border-[#1E4D2B] hover:text-[#1E4D2B] sm:text-sm"
+                    >
+                      <span>Tampilkan Lebih Sedikit</span>
+                      <ChevronUp className="h-4 w-4 shrink-0" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

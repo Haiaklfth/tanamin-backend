@@ -6,18 +6,24 @@ import {
   Banknote,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   CreditCard,
   Loader2,
+  MapPin,
   RefreshCw,
   Search,
   ShieldCheck,
+  TrendingUp,
+  Truck,
   Wallet,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { formatRupiah } from '../../utils/productHelpers';
 import {
+  ADMIN_PAYOUTS_KEY,
   computeEscrowMetrics,
   formatDateTimeId,
   formatOrderCode,
@@ -26,9 +32,18 @@ import {
 } from '../../utils/adminHelpers';
 import { syncProductOwnersFromAdminStock } from '../../utils/ownershipSync';
 import {
+  SYNCED_ORDERS_KEY,
   linkProductToFarmer,
   saveFarmLocation,
 } from '../../utils/locationSync';
+import {
+  ORDER_FEES_STORAGE_KEY,
+  ORDER_FEES_UPDATED_EVENT,
+  ORDER_SYNC_UPDATED_EVENT,
+  computeAdminRevenueSummary,
+} from '../../utils/orderSync';
+
+const INITIAL_REVENUE_ROWS = 5;
 
 export default function AdminDashboard() {
   const { user } = useAuth();
@@ -37,6 +52,8 @@ export default function AdminDashboard() {
   const [pendingProducts, setPendingProducts] = useState([]);
   const [pendingPayments, setPendingPayments] = useState([]);
   const [payouts, setPayouts] = useState(() => loadAdminPayouts());
+  const [syncTick, setSyncTick] = useState(0);
+  const [showAllRevenueRows, setShowAllRevenueRows] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -110,9 +127,47 @@ export default function AdminDashboard() {
     loadDashboardData();
   }, [loadDashboardData]);
 
+  useEffect(() => {
+    const syncLocalRevenue = () => {
+      setPayouts(loadAdminPayouts());
+      setSyncTick((t) => t + 1);
+    };
+    const onStorage = (event) => {
+      if (
+        !event.key ||
+        event.key === ADMIN_PAYOUTS_KEY ||
+        event.key === SYNCED_ORDERS_KEY ||
+        event.key === ORDER_FEES_STORAGE_KEY
+      ) {
+        syncLocalRevenue();
+      }
+    };
+    window.addEventListener(ORDER_SYNC_UPDATED_EVENT, syncLocalRevenue);
+    window.addEventListener(ORDER_FEES_UPDATED_EVENT, syncLocalRevenue);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, syncLocalRevenue);
+      window.removeEventListener(ORDER_FEES_UPDATED_EVENT, syncLocalRevenue);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
   const escrowMetrics = useMemo(
     () => computeEscrowMetrics(pendingPayments, payouts),
     [pendingPayments, payouts],
+  );
+
+  const revenueSummary = useMemo(
+    () => computeAdminRevenueSummary({ payouts }),
+    [payouts, syncTick],
+  );
+
+  const visibleRevenueRows = useMemo(
+    () =>
+      showAllRevenueRows
+        ? revenueSummary.transactions
+        : revenueSummary.transactions.slice(0, INITIAL_REVENUE_ROWS),
+    [revenueSummary.transactions, showAllRevenueRows],
   );
 
   const totalPendingApprovals = pendingFarmers.length + pendingProducts.length;
@@ -324,6 +379,307 @@ export default function AdminDashboard() {
           </p>
         </div>
       </div>
+
+      <section
+        className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12"
+        aria-labelledby="admin-revenue-kpi-heading"
+      >
+        <div className="rounded-3xl border-2 border-[#1E4D2B] bg-[#EBF2EC]/70 p-6 shadow-xs lg:col-span-8">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-3 py-1 text-[11px] font-bold text-white">
+                <TrendingUp className="h-3.5 w-3.5" />
+                Total Pendapatan Admin
+              </span>
+              <h2
+                id="admin-revenue-kpi-heading"
+                className="font-display mt-3 text-3xl font-extrabold tracking-tight text-[#1E4D2B] tabular-nums sm:text-4xl"
+              >
+                {formatRupiah(revenueSummary.realized.totalAdminRevenue)}
+              </h2>
+              <p className="mt-1 text-xs font-medium text-[#18221B]/80 tabular-nums">
+                Akumulasi pendapatan bersih platform dari{' '}
+                <strong>{revenueSummary.realized.count}</strong> pesanan selesai
+                terkonfirmasi.
+              </p>
+            </div>
+            <Link
+              to="/admin/payouts"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#1E4D2B]/30 bg-white px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
+            >
+              Kelola Payout
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-2xl border border-[#1E4D2B]/15 bg-white p-4">
+              <p className="text-xs font-semibold text-[#5A655D]">
+                Biaya Layanan Pembeli (2%)
+              </p>
+              <p className="font-display mt-1 text-xl font-extrabold tracking-tight text-[#18221B] tabular-nums">
+                {formatRupiah(revenueSummary.realized.totalServiceFee)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#1E4D2B]/15 bg-white p-4">
+              <p className="text-xs font-semibold text-[#5A655D]">
+                Komisi Platform (3%)
+              </p>
+              <p className="font-display mt-1 text-xl font-extrabold tracking-tight text-[#18221B] tabular-nums">
+                {formatRupiah(revenueSummary.realized.totalPlatformCommission)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between rounded-3xl border border-[#E6E1D6] bg-white p-6 shadow-xs lg:col-span-4">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-800">
+                Escrow Aktif
+              </span>
+              <span className="text-xs font-semibold text-[#5A655D] tabular-nums">
+                {revenueSummary.potential.count} pesanan
+              </span>
+            </div>
+            <p className="mt-4 text-xs font-semibold text-[#5A655D]">
+              Potensi Pendapatan (Escrow Aktif)
+            </p>
+            <p className="font-display mt-1 text-2xl font-extrabold tracking-tight text-[#18221B] tabular-nums sm:text-3xl">
+              {formatRupiah(revenueSummary.potential.totalAdminRevenue)}
+            </p>
+          </div>
+
+          <dl className="mt-4 space-y-1.5 border-t border-[#E6E1D6] pt-3 text-xs">
+            <div className="flex items-center justify-between text-[#5A655D]">
+              <dt>Biaya Layanan</dt>
+              <dd className="font-semibold text-[#18221B] tabular-nums">
+                {formatRupiah(revenueSummary.potential.totalServiceFee)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between text-[#5A655D]">
+              <dt>Komisi Platform (3%)</dt>
+              <dd className="font-semibold text-[#18221B] tabular-nums">
+                {formatRupiah(revenueSummary.potential.totalPlatformCommission)}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section
+        className="mt-8 rounded-3xl border border-[#E6E1D6] bg-white p-6 shadow-xs"
+        aria-labelledby="platform-revenue-breakdown-heading"
+      >
+        <div className="flex flex-col justify-between gap-2 border-b border-[#E6E1D6] pb-4 sm:flex-row sm:items-center">
+          <div>
+            <h2
+              id="platform-revenue-breakdown-heading"
+              className="font-display text-xl font-extrabold tracking-tight text-[#18221B]"
+            >
+              Rincian Pendapatan Platform
+            </h2>
+            <p className="mt-0.5 text-sm text-[#5A655D]">
+              Rekap otomatis Biaya Layanan (2%) dan Komisi Platform (3%) dari
+              transaksi Escrow terverifikasi.
+            </p>
+          </div>
+          <span className="inline-flex w-fit items-center rounded-full bg-[#F7F4EE] px-3 py-1 text-xs font-bold text-[#18221B] tabular-nums">
+            {revenueSummary.transactions.length} Transaksi Tercatat
+          </span>
+        </div>
+
+        {revenueSummary.transactions.length === 0 ? (
+          <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#E6E1D6] bg-[#F7F4EE]/60 px-6 py-12 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EBF2EC] text-[#1E4D2B]">
+              <TrendingUp className="h-6 w-6" />
+            </span>
+            <h3 className="font-display mt-3 text-base font-bold tracking-tight text-[#18221B]">
+              Belum Ada Catatan Pendapatan Platform
+            </h3>
+            <p className="mt-1 max-w-md text-sm text-[#5A655D]">
+              Pendapatan admin dari Biaya Layanan dan Komisi 3% akan otomatis
+              tampil di sini setelah pesanan terverifikasi dan diselesaikan.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 space-y-3 md:hidden">
+              {visibleRevenueRows.map((row) => {
+                const isCompleted = row.status === 'COMPLETED';
+                const isDelivery = row.method === 'DELIVERY';
+                return (
+                  <div
+                    key={row.orderId}
+                    className="rounded-2xl border border-[#E6E1D6] bg-[#F7F4EE]/55 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[#18221B] tabular-nums">
+                        {formatOrderCode(row.orderId)}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/15 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1E4D2B]">
+                          {isDelivery ? (
+                            <Truck className="h-3 w-3" />
+                          ) : (
+                            <MapPin className="h-3 w-3" />
+                          )}
+                          {isDelivery ? 'Diantar' : 'Ambil di Kebun'}
+                        </span>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            isCompleted
+                              ? 'bg-[#1E4D2B] text-white'
+                              : 'border border-amber-200 bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {isCompleted ? 'Selesai' : 'Escrow Aktif'}
+                        </span>
+                      </div>
+                    </div>
+                    <dl className="mt-3 space-y-1.5 border-t border-[#E6E1D6] pt-2.5 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#5A655D]">Total Bayar Pembeli</dt>
+                        <dd className="font-semibold text-[#18221B] tabular-nums">
+                          {formatRupiah(row.grandTotal)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#5A655D]">Hak Bersih Petani</dt>
+                        <dd className="font-semibold text-[#18221B] tabular-nums">
+                          {formatRupiah(row.farmerNetPayout)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#5A655D]">Biaya Layanan</dt>
+                        <dd className="font-medium text-[#18221B] tabular-nums">
+                          {formatRupiah(row.serviceFee)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#5A655D]">Komisi 3%</dt>
+                        <dd className="font-medium text-[#18221B] tabular-nums">
+                          {formatRupiah(row.platformCommission)}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 border-t border-[#E6E1D6] pt-2">
+                        <dt className="font-bold text-[#1E4D2B]">
+                          Pendapatan Admin
+                        </dt>
+                        <dd className="rounded-full bg-[#EBF2EC] px-2.5 py-0.5 font-extrabold text-[#1E4D2B] tabular-nums">
+                          {formatRupiah(row.adminRevenue)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[780px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#E6E1D6] text-[11px] font-bold uppercase tracking-wider text-[#5A655D]">
+                    <th className="py-3 pr-4">Kode Pesanan</th>
+                    <th className="py-3 pr-4">Metode &amp; Status</th>
+                    <th className="py-3 pr-4 text-right">Total Bayar Pembeli</th>
+                    <th className="py-3 pr-4 text-right">Hak Petani</th>
+                    <th className="py-3 pr-4 text-right">Biaya Layanan</th>
+                    <th className="py-3 pr-4 text-right">Komisi 3%</th>
+                    <th className="py-3 text-right">Pendapatan Admin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6E1D6]/70">
+                  {visibleRevenueRows.map((row) => {
+                    const isCompleted = row.status === 'COMPLETED';
+                    const isDelivery = row.method === 'DELIVERY';
+                    return (
+                      <tr
+                        key={row.orderId}
+                        className="transition-colors hover:bg-[#F7F4EE]/60"
+                      >
+                        <td className="py-3.5 pr-4 tabular-nums">
+                          <p className="font-bold text-[#18221B]">
+                            {formatOrderCode(row.orderId)}
+                          </p>
+                          <p className="max-w-[180px] truncate text-xs text-[#5A655D]">
+                            {row.customerName}
+                          </p>
+                        </td>
+                        <td className="py-3.5 pr-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/15 bg-[#F7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E4D2B]">
+                              {isDelivery ? (
+                                <Truck className="h-3 w-3" />
+                              ) : (
+                                <MapPin className="h-3 w-3" />
+                              )}
+                              {isDelivery ? 'Diantar' : 'Ambil di Kebun'}
+                            </span>
+                            <span
+                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                isCompleted
+                                  ? 'bg-[#1E4D2B] text-white'
+                                  : 'border border-amber-200 bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {isCompleted ? 'Selesai' : 'Escrow Aktif'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 pr-4 text-right font-semibold text-[#18221B] tabular-nums">
+                          {formatRupiah(row.grandTotal)}
+                        </td>
+                        <td className="py-3.5 pr-4 text-right font-semibold text-[#18221B] tabular-nums">
+                          {formatRupiah(row.farmerNetPayout)}
+                        </td>
+                        <td className="py-3.5 pr-4 text-right text-[#5A655D] tabular-nums">
+                          {formatRupiah(row.serviceFee)}
+                        </td>
+                        <td className="py-3.5 pr-4 text-right text-[#5A655D] tabular-nums">
+                          {formatRupiah(row.platformCommission)}
+                        </td>
+                        <td className="py-3.5 text-right tabular-nums">
+                          <span className="inline-flex items-center rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-3 py-1 text-xs font-extrabold text-[#1E4D2B]">
+                            {formatRupiah(row.adminRevenue)}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {revenueSummary.transactions.length > INITIAL_REVENUE_ROWS && (
+              <div className="mt-4 flex justify-center border-t border-[#E6E1D6] pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowAllRevenueRows((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-5 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
+                >
+                  {showAllRevenueRows ? (
+                    <>
+                      <span>Tampilkan Lebih Sedikit</span>
+                      <ChevronUp className="h-4 w-4" />
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        Lihat Lainnya (
+                        {revenueSummary.transactions.length -
+                          INITIAL_REVENUE_ROWS}{' '}
+                        transaksi)
+                      </span>
+                      <ChevronDown className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
       <section className="mt-8" aria-labelledby="quick-actions-heading">
         <div className="flex items-center justify-between">

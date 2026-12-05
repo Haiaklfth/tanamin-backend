@@ -23,7 +23,14 @@ import {
   resolveFarmerBankInfo,
   scanLocalFarmerBankProfiles,
 } from '../../utils/adminHelpers';
-import { ORDER_SYNC_UPDATED_EVENT, getSyncedOrder } from '../../utils/orderSync';
+import { SYNCED_ORDERS_KEY } from '../../utils/locationSync';
+import {
+  ORDER_FEES_STORAGE_KEY,
+  ORDER_FEES_UPDATED_EVENT,
+  ORDER_SYNC_UPDATED_EVENT,
+  getSyncedOrder,
+  resolveOrderFinancials,
+} from '../../utils/orderSync';
 
 const PAYOUT_TABS = [
   { key: 'ALL', label: 'Semua Transaksi' },
@@ -72,14 +79,21 @@ export default function AdminPayout() {
   useEffect(() => {
     refreshLocalState();
     const onStorage = (event) => {
-      if (!event.key || event.key === ADMIN_PAYOUTS_KEY) {
+      if (
+        !event.key ||
+        event.key === ADMIN_PAYOUTS_KEY ||
+        event.key === SYNCED_ORDERS_KEY ||
+        event.key === ORDER_FEES_STORAGE_KEY
+      ) {
         refreshLocalState();
       }
     };
     window.addEventListener(ORDER_SYNC_UPDATED_EVENT, refreshLocalState);
+    window.addEventListener(ORDER_FEES_UPDATED_EVENT, refreshLocalState);
     window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, refreshLocalState);
+      window.removeEventListener(ORDER_FEES_UPDATED_EVENT, refreshLocalState);
       window.removeEventListener('storage', onStorage);
     };
   }, [refreshLocalState]);
@@ -87,6 +101,8 @@ export default function AdminPayout() {
   const enrichedPayouts = useMemo(
     () =>
       payouts.map((item) => {
+        const synced = getSyncedOrder(item.orderId);
+        const financials = resolveOrderFinancials(item, synced);
         const resolved = resolveFarmerBankInfo(item, localFarmerProfiles);
         return {
           ...item,
@@ -96,6 +112,8 @@ export default function AdminPayout() {
           farmName: resolved.farmName || item.farmName || 'Kebun Mitra',
           farmerName: resolved.farmerName || item.farmerName || 'Mitra Petani',
           matchedFromProfile: resolved.matchedFromProfile,
+          deliveryMethod: financials.method,
+          financials,
         };
       }),
     [payouts, localFarmerProfiles],
@@ -151,17 +169,30 @@ export default function AdminPayout() {
   );
 
   const totalReadyAmount = useMemo(
-    () => readyQueue.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    () =>
+      readyQueue.reduce(
+        (sum, item) => sum + Number(item.financials?.farmerNetPayout ?? item.amount ?? 0),
+        0,
+      ),
     [readyQueue],
   );
 
   const totalTransferredAmount = useMemo(
     () =>
       transferredHistory.reduce(
-        (sum, item) => sum + Number(item.amount || 0),
+        (sum, item) => sum + Number(item.financials?.farmerNetPayout ?? item.amount ?? 0),
         0,
       ),
     [transferredHistory],
+  );
+
+  const totalAdminRevenue = useMemo(
+    () =>
+      enrichedPayouts.reduce(
+        (sum, item) => sum + Number(item.financials?.adminRevenue || 0),
+        0,
+      ),
+    [enrichedPayouts],
   );
 
   const openPayoutModal = (item) => {
@@ -326,8 +357,8 @@ export default function AdminPayout() {
           <p className="font-display mt-2 text-2xl font-extrabold tracking-tight text-[#18221B] tabular-nums">
             {formatRupiah(totalTransferredAmount)}
           </p>
-          <p className="mt-1 text-[11px] text-[#5A655D]">
-            Akumulasi payout ke rekening petani
+          <p className="mt-1 text-[11px] font-semibold text-[#1E4D2B] tabular-nums">
+            Pendapatan Admin: {formatRupiah(totalAdminRevenue)}
           </p>
         </div>
       </div>
@@ -417,78 +448,99 @@ export default function AdminPayout() {
             </div>
           ) : (
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
+              <table className="w-full min-w-[820px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-[#E6E1D6] text-[11px] font-bold uppercase tracking-wider text-[#5A655D]">
                     <th className="py-3 pr-4">ID Pesanan</th>
                     <th className="py-3 pr-4">Petani &amp; Kebun</th>
                     <th className="py-3 pr-4">Info Rekening Tujuan</th>
-                    <th className="py-3 pr-4">Nominal Bersih</th>
+                    <th className="py-3 pr-4">Rincian &amp; Total Cair Petani</th>
                     <th className="py-3 pr-4">Status</th>
                     <th className="py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6E1D6]/70">
-                  {visibleReadyQueue.map((item) => (
-                    <tr
-                      key={item.id}
-                      className="transition-colors hover:bg-[#F7F4EE]/60"
-                    >
-                      <td className="py-4 pr-4 tabular-nums">
-                        <p className="font-bold text-[#18221B]">
-                          {formatOrderCode(item.orderId)}
-                        </p>
-                        <p className="text-[11px] text-[#5A655D]">
-                          {formatDateTimeId(item.createdAt)}
-                        </p>
-                        <span className="mt-1 inline-flex rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">{getSyncedOrder(item.orderId)?.deliveryMethod === 'DELIVERY' ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
-                      </td>
-                      <td className="py-4 pr-4">
-                        <p className="font-semibold text-[#18221B]">
-                          {item.farmerName}
-                        </p>
-                        <p className="text-xs text-[#5A655D]">{item.farmName}</p>
-                        {item.itemsSummary && (
-                          <p className="mt-0.5 max-w-[220px] truncate text-[11px] text-[#5A655D]">
-                            {item.itemsSummary}
+                  {visibleReadyQueue.map((item) => {
+                    const fin = item.financials;
+                    const isDelivery = item.deliveryMethod === 'DELIVERY';
+                    return (
+                      <tr
+                        key={item.id}
+                        className="transition-colors hover:bg-[#F7F4EE]/60"
+                      >
+                        <td className="py-4 pr-4 tabular-nums">
+                          <p className="font-bold text-[#18221B]">
+                            {formatOrderCode(item.orderId)}
                           </p>
-                        )}
-                      </td>
-                      <td className="py-4 pr-4 tabular-nums">
-                        {item.bankAccount ? (
-                          <div>
-                            <p className="font-semibold text-[#18221B]">
-                              {item.bankName || 'Bank'} · {item.bankAccount}
-                            </p>
-                            <p className="text-xs text-[#5A655D]">
-                              a.n. {item.bankHolder || item.farmerName}
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                            Rekening belum diisi petani
+                          <p className="text-[11px] text-[#5A655D]">
+                            {formatDateTimeId(item.createdAt)}
+                          </p>
+                          <span className="mt-1 inline-flex rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">
+                            {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}
                           </span>
-                        )}
-                      </td>
-                      <td className="py-4 pr-4 font-bold text-[#18221B] tabular-nums">
-                        {formatRupiah(item.amount)}
-                      </td>
-                      <td className="py-4 pr-4">
-                        <span className="inline-flex items-center rounded-full bg-[#1E4D2B]/12 px-3 py-1 text-xs font-bold text-[#1E4D2B]">
-                          Siap Payout
-                        </span>
-                      </td>
-                      <td className="py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openPayoutModal(item)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20]"
-                        >
-                          Proses Payout
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-4 pr-4">
+                          <p className="font-semibold text-[#18221B]">
+                            {item.farmerName}
+                          </p>
+                          <p className="text-xs text-[#5A655D]">{item.farmName}</p>
+                          {item.itemsSummary && (
+                            <p className="mt-0.5 max-w-[220px] truncate text-[11px] text-[#5A655D]">
+                              {item.itemsSummary}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-4 pr-4 tabular-nums">
+                          {item.bankAccount ? (
+                            <div>
+                              <p className="font-semibold text-[#18221B]">
+                                {item.bankName || 'Bank'} · {item.bankAccount}
+                              </p>
+                              <p className="text-xs text-[#5A655D]">
+                                a.n. {item.bankHolder || item.farmerName}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                              Rekening belum diisi petani
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 pr-4 tabular-nums">
+                          <p className="font-display text-base font-extrabold text-[#18221B]">
+                            {formatRupiah(fin.farmerNetPayout)}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#5A655D]">
+                            Escrow {formatRupiah(fin.grandTotal)} · Pot. Layanan{' '}
+                            -{formatRupiah(fin.serviceFee)} · Komisi 3% -
+                            {formatRupiah(fin.platformCommission)}
+                          </p>
+                          {(isDelivery || fin.shippingFee > 0) && (
+                            <p className="text-[11px] font-medium text-[#1E4D2B]">
+                              Penggantian Ongkir: +{formatRupiah(fin.shippingFee)}
+                            </p>
+                          )}
+                          <span className="mt-1.5 inline-flex items-center rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1E4D2B]">
+                            Pendapatan Admin: {formatRupiah(fin.adminRevenue)}
+                          </span>
+                        </td>
+                        <td className="py-4 pr-4">
+                          <span className="inline-flex items-center rounded-full bg-[#1E4D2B]/12 px-3 py-1 text-xs font-bold text-[#1E4D2B]">
+                            Siap Payout
+                          </span>
+                        </td>
+                        <td className="py-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openPayoutModal(item)}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20]"
+                          >
+                            Proses Payout
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -539,7 +591,11 @@ export default function AdminPayout() {
                       </td>
                       <td className="py-3.5 pr-4 font-bold text-[#18221B] tabular-nums">
                         {formatOrderCode(item.orderId)}
-                        <span className="mt-1 block w-fit rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">{getSyncedOrder(item.orderId)?.deliveryMethod === 'DELIVERY' ? 'Diantar ke Alamat' : 'Ambil di Kebun'}</span>
+                        <span className="mt-1 block w-fit rounded-full border border-[#1E4D2B]/15 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">
+                          {item.deliveryMethod === 'DELIVERY'
+                            ? 'Diantar ke Alamat'
+                            : 'Ambil di Kebun'}
+                        </span>
                       </td>
                       <td className="py-3.5 pr-4 tabular-nums">
                         <p className="font-semibold text-[#18221B]">
@@ -552,8 +608,17 @@ export default function AdminPayout() {
                             : item.farmName}
                         </p>
                       </td>
-                      <td className="py-3.5 pr-4 font-bold text-[#18221B] tabular-nums">
-                        {formatRupiah(item.amount)}
+                      <td className="py-3.5 pr-4 tabular-nums">
+                        <p className="font-bold text-[#18221B]">
+                          {formatRupiah(item.financials.farmerNetPayout)}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#5A655D]">
+                          Escrow {formatRupiah(item.financials.grandTotal)}
+                        </p>
+                        <span className="mt-1 inline-flex items-center rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-2 py-0.5 text-[10px] font-bold text-[#1E4D2B]">
+                          Pendapatan Admin:{' '}
+                          {formatRupiah(item.financials.adminRevenue)}
+                        </span>
                       </td>
                       <td className="py-3.5 pr-4">
                         <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-3 py-1 text-xs font-bold text-[#1E4D2B]">
@@ -619,17 +684,74 @@ export default function AdminPayout() {
             </div>
 
             <form onSubmit={handleConfirmTransfer} className="space-y-5 p-6">
-              <div className="rounded-2xl border border-[#1E4D2B]/25 bg-[#EBF2EC]/70 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#1E4D2B]">
-                  Nominal Pencairan Dana
-                </p>
-                <p className="font-display mt-1 text-3xl font-extrabold tracking-tight text-[#18221B] tabular-nums">
-                  {formatRupiah(selectedPayout.amount)}
-                </p>
-                <p className="mt-1 text-xs text-[#5A655D]">
+              <div className="rounded-2xl border border-[#1E4D2B]/25 bg-[#EBF2EC]/70 p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#1E4D2B]">
+                      Total Cair ke Rekening Petani
+                    </p>
+                    <p className="font-display mt-1 text-3xl font-extrabold tracking-tight text-[#18221B] tabular-nums">
+                      {formatRupiah(selectedPayout.financials.farmerNetPayout)}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center rounded-full bg-[#1E4D2B] px-3 py-1 text-xs font-bold text-white tabular-nums">
+                    Pendapatan Admin:{' '}
+                    {formatRupiah(selectedPayout.financials.adminRevenue)}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs text-[#5A655D]">
                   Kebun: {selectedPayout.farmName} ·{' '}
                   {selectedPayout.itemsSummary}
                 </p>
+
+                <dl className="mt-4 space-y-1.5 border-t border-[#1E4D2B]/15 pt-3 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-[#18221B]">
+                    <dt className="font-medium text-[#5A655D]">
+                      Total Escrow Masuk
+                    </dt>
+                    <dd className="font-bold tabular-nums">
+                      {formatRupiah(selectedPayout.financials.grandTotal)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#5A655D]">
+                      Potongan Biaya Layanan (Admin)
+                    </dt>
+                    <dd className="font-semibold text-red-700 tabular-nums">
+                      -{formatRupiah(selectedPayout.financials.serviceFee)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[#5A655D]">
+                      Potongan Komisi Platform 3% (Admin)
+                    </dt>
+                    <dd className="font-semibold text-red-700 tabular-nums">
+                      -
+                      {formatRupiah(
+                        selectedPayout.financials.platformCommission,
+                      )}
+                    </dd>
+                  </div>
+                  {(selectedPayout.deliveryMethod === 'DELIVERY' ||
+                    selectedPayout.financials.shippingFee > 0) && (
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#5A655D]">
+                        Penggantian Ongkir ke Petani (diteruskan 100%)
+                      </dt>
+                      <dd className="font-semibold text-[#1E4D2B] tabular-nums">
+                        {formatRupiah(selectedPayout.financials.shippingFee)}
+                      </dd>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 border-t border-[#1E4D2B]/15 pt-2 text-sm">
+                    <dt className="font-extrabold text-[#18221B]">
+                      Total Cair ke Rekening Petani
+                    </dt>
+                    <dd className="font-display font-extrabold text-[#1E4D2B] tabular-nums">
+                      {formatRupiah(selectedPayout.financials.farmerNetPayout)}
+                    </dd>
+                  </div>
+                </dl>
               </div>
 
               <div className="rounded-2xl border border-[#E6E1D6] bg-[#F7F4EE]/60 p-4">

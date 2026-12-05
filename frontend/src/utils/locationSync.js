@@ -79,10 +79,248 @@ export function buildGoogleMapsEmbedUrl(location) {
   return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&t=&z=15&ie=UTF8&iwloc=&output=embed`;
 }
 
+export function buildGoogleMapsPointUrl(latitude, longitude) {
+  const lat = toValidCoord(latitude, -90, 90);
+  const lng = toValidCoord(longitude, -180, 180);
+  if (lat === null || lng === null) return '';
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
+
 export function buildGoogleMapsDirectionsUrl(location) {
   const query = buildLocationQuery(location);
   if (!query) return '';
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}`;
+}
+
+function dedupeAddressParts(parts) {
+  const seen = new Set();
+  const result = [];
+  parts.forEach((part) => {
+    const cleaned = typeof part === 'string' ? part.trim() : '';
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(cleaned);
+  });
+  return result;
+}
+
+function isAbortError(error, signal) {
+  return Boolean(
+    signal?.aborted ||
+      error?.name === 'AbortError' ||
+      error?.code === 20,
+  );
+}
+
+export async function searchPlacesIndonesia(query, signal) {
+  const trimmed = typeof query === 'string' ? query.trim() : '';
+  if (trimmed.length < 2) return [];
+
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5&lat=-6.5971&lon=106.8060`;
+    const photonRes = await fetch(photonUrl, {
+      signal,
+      headers: { Accept: 'application/json' },
+    });
+
+    if (photonRes.ok) {
+      const photonData = await photonRes.json();
+      const features = Array.isArray(photonData?.features)
+        ? photonData.features
+        : [];
+      const mapped = features
+        .map((feature, index) => {
+          const coords = feature?.geometry?.coordinates;
+          const lng = toValidCoord(coords?.[0], -180, 180);
+          const lat = toValidCoord(coords?.[1], -90, 90);
+          if (lat === null || lng === null) return null;
+
+          const props = feature?.properties || {};
+          const countryCode = String(props.countrycode || '').toUpperCase();
+          if (countryCode && countryCode !== 'ID') return null;
+
+          const streetLine = [props.street, props.housenumber]
+            .filter(Boolean)
+            .join(' ');
+          const city =
+            props.city ||
+            props.county ||
+            props.town ||
+            props.municipality ||
+            props.state ||
+            '';
+          const name =
+            props.name ||
+            streetLine ||
+            props.district ||
+            props.locality ||
+            city ||
+            trimmed;
+          const fullAddress =
+            dedupeAddressParts([
+              props.name,
+              streetLine,
+              props.district || props.locality,
+              city,
+              props.state,
+              props.postcode,
+            ]).join(', ') || name;
+
+          return {
+            id: `photon-${props.osm_id || index}-${lat}-${lng}`,
+            name,
+            fullAddress,
+            city,
+            latitude: lat,
+            longitude: lng,
+          };
+        })
+        .filter(Boolean);
+
+      if (mapped.length > 0) {
+        return mapped;
+      }
+    }
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error;
+  }
+
+  try {
+    const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=id&accept-language=id&addressdetails=1&limit=5&q=${encodeURIComponent(trimmed)}`;
+    const nomRes = await fetch(nominatimUrl, {
+      signal,
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!nomRes.ok) return [];
+    const items = await nomRes.json();
+    if (!Array.isArray(items)) return [];
+
+    return items
+      .map((item, index) => {
+        const lat = toValidCoord(item?.lat, -90, 90);
+        const lng = toValidCoord(item?.lon, -180, 180);
+        if (lat === null || lng === null) return null;
+
+        const addr = item?.address || {};
+        const city =
+          addr.city ||
+          addr.town ||
+          addr.regency ||
+          addr.county ||
+          addr.municipality ||
+          addr.state_district ||
+          addr.state ||
+          '';
+        const fullAddress =
+          typeof item.display_name === 'string' && item.display_name.trim()
+            ? item.display_name.trim()
+            : trimmed;
+        const name =
+          (typeof item.name === 'string' && item.name.trim()) ||
+          fullAddress.split(',')[0]?.trim() ||
+          trimmed;
+
+        return {
+          id: `nom-${item.place_id || index}-${lat}-${lng}`,
+          name,
+          fullAddress,
+          city,
+          latitude: lat,
+          longitude: lng,
+        };
+      })
+      .filter(Boolean);
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error;
+    return [];
+  }
+}
+
+export async function reverseGeocodeLocation(latitude, longitude, signal) {
+  const lat = toValidCoord(latitude, -90, 90);
+  const lng = toValidCoord(longitude, -180, 180);
+
+  if (lat === null || lng === null) {
+    return {
+      placeName: 'Titik Lokasi Belum Dipilih',
+      fullAddress: '',
+      city: '',
+      subdistrict: '',
+    };
+  }
+
+  const fallback = {
+    placeName: `Titik Peta (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+    fullAddress: `Koordinat ${lat.toFixed(6)}, ${lng.toFixed(6)}`,
+    city: '',
+    subdistrict: '',
+  };
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=id&lat=${lat}&lon=${lng}`;
+    const response = await fetch(url, {
+      signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return fallback;
+
+    const data = await response.json();
+    const addr = data?.address || {};
+    const subdistrict =
+      addr.suburb ||
+      addr.village ||
+      addr.neighbourhood ||
+      addr.city_district ||
+      addr.district ||
+      addr.subdistrict ||
+      '';
+    const city =
+      addr.city ||
+      addr.town ||
+      addr.regency ||
+      addr.county ||
+      addr.municipality ||
+      addr.state_district ||
+      addr.state ||
+      '';
+    const roadLine = [addr.road, addr.house_number].filter(Boolean).join(' ');
+    const displayName =
+      typeof data?.display_name === 'string' ? data.display_name.trim() : '';
+    const placeName =
+      (typeof data?.name === 'string' && data.name.trim()) ||
+      roadLine ||
+      addr.amenity ||
+      addr.building ||
+      addr.hamlet ||
+      subdistrict ||
+      city ||
+      displayName.split(',')[0]?.trim() ||
+      fallback.placeName;
+    const fullAddress =
+      displayName ||
+      dedupeAddressParts([
+        placeName,
+        roadLine,
+        subdistrict,
+        city,
+        addr.state,
+        addr.postcode,
+      ]).join(', ') ||
+      fallback.fullAddress;
+
+    return {
+      placeName,
+      fullAddress,
+      city,
+      subdistrict,
+    };
+  } catch (error) {
+    if (isAbortError(error, signal)) throw error;
+    return fallback;
+  }
 }
 
 function buildLocationKeys({ farmerId, farmerProfileId, email, farmName }) {

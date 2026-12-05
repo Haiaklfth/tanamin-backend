@@ -21,6 +21,7 @@ import api, { getApiErrorMessage } from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import PhotoPlaceholder from '../../components/PhotoPlaceholder';
 import FarmMapCard from '../../components/FarmMapCard';
+import LocationPickerMap from '../../components/LocationPickerMap';
 import {
   CHECKOUT_STORAGE_KEY,
   FALLBACK_WHATSAPP_NUMBER,
@@ -40,6 +41,7 @@ import {
   formatOrderShipping,
   registerCheckoutOrder,
 } from '../../utils/orderSync';
+import { calculateOrderBreakdown } from '../../utils/feeCalculator';
 import { getCustomerProfile, saveCustomerProfile } from '../../utils/customerProfileSync';
 
 const ESCROW_BANKS = [
@@ -308,8 +310,28 @@ export default function CheckoutPage() {
   const unitPrice = Number(item?.price || 0);
   const maxStock = Math.max(1, Number(item?.stock || 99));
   const subtotal = unitPrice * quantity;
-  const serviceFee = 0;
-  const totalAmount = subtotal + serviceFee;
+  const feeBreakdown = useMemo(
+    () =>
+      calculateOrderBreakdown({
+        subtotal,
+        method: form.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+        farmCoords: farmLocation,
+        buyerCoords: {
+          latitude: form.deliveryLatitude,
+          longitude: form.deliveryLongitude,
+        },
+      }),
+    [
+      subtotal,
+      form.deliveryMethod,
+      farmLocation,
+      form.deliveryLatitude,
+      form.deliveryLongitude,
+    ],
+  );
+  const serviceFee = feeBreakdown.serviceFee;
+  const shippingFee = feeBreakdown.shippingFee;
+  const totalAmount = feeBreakdown.grandTotal;
 
   const handleCopyAccount = async () => {
     try {
@@ -435,6 +457,12 @@ export default function CheckoutPage() {
       farmName: item.farmer?.farmName,
       location: item.farmer?.location,
     });
+    const feeMeta = {
+      serviceFee: feeBreakdown.serviceFee,
+      shippingFee: feeBreakdown.shippingFee,
+      distanceKm: feeBreakdown.distanceKm,
+      platformCommission: feeBreakdown.platformCommission,
+    };
     const shippingAddress = formatOrderShipping(form.deliveryMethod === 'DELIVERY'
       ? {
           method: 'DELIVERY',
@@ -444,8 +472,14 @@ export default function CheckoutPage() {
           latitude: form.deliveryLatitude,
           longitude: form.deliveryLongitude,
           note: form.deliveryNote.trim(),
+          feeMeta,
         }
-      : { method: 'PICKUP', farmLocationText: internalPickupAddress, note: form.notes.trim() });
+      : {
+          method: 'PICKUP',
+          farmLocationText: internalPickupAddress,
+          note: form.notes.trim(),
+          feeMeta,
+        });
 
     setSubmitting(true);
     let activeOrderId = createdOrderId;
@@ -458,6 +492,8 @@ export default function CheckoutPage() {
           items: [{ productId: item.id, quantity }],
           fulfillmentMethod: form.deliveryMethod,
           shippingAddress,
+          serviceFee: feeBreakdown.serviceFee,
+          shippingFee: feeBreakdown.shippingFee,
         });
 
         finalOrderPayload = orderRes.data?.data;
@@ -482,6 +518,10 @@ export default function CheckoutPage() {
 
       localStorage.removeItem(CHECKOUT_STORAGE_KEY);
 
+      const resolvedGrandTotal = Number(
+        finalOrderPayload?.totalAmount ?? totalAmount,
+      );
+
       registerCheckoutOrder(activeOrderId, {
         customerId: user?.id || null,
         customerEmail: user?.email?.trim().toLowerCase() || '',
@@ -489,7 +529,14 @@ export default function CheckoutPage() {
         productName: item.name,
         itemType: item.type,
         quantity,
-        totalAmount: Number(finalOrderPayload?.totalAmount ?? totalAmount),
+        subtotal: feeBreakdown.subtotal,
+        serviceFee: feeBreakdown.serviceFee,
+        shippingFee: feeBreakdown.shippingFee,
+        distanceKm: feeBreakdown.distanceKm,
+        isEstimatedFlat: feeBreakdown.isEstimatedFlat,
+        platformCommission: feeBreakdown.platformCommission,
+        grandTotal: resolvedGrandTotal,
+        totalAmount: resolvedGrandTotal,
         farmerId: farmLocation?.farmerId || null,
         farmerEmail: farmLocation?.email || '',
         farmerProfileId:
@@ -510,9 +557,16 @@ export default function CheckoutPage() {
         itemName: item.name,
         itemType: item.type,
         quantity,
-        totalAmount: Number(finalOrderPayload?.totalAmount ?? totalAmount),
+        subtotal: feeBreakdown.subtotal,
+        serviceFee: feeBreakdown.serviceFee,
+        shippingFee: feeBreakdown.shippingFee,
+        distanceKm: feeBreakdown.distanceKm,
+        isEstimatedFlat: feeBreakdown.isEstimatedFlat,
+        totalAmount: resolvedGrandTotal,
         bankName: selectedBank.name,
         deliveryMethod: form.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+        deliveryAddressDisplay: form.deliveryAddress.trim(),
+        deliveryLandmark: form.deliveryLandmark.trim(),
         shippingAddress,
         pickupSchedule: form.pickupSchedule.trim(),
         pickupLocation: farmLocation || null,
@@ -676,10 +730,13 @@ export default function CheckoutPage() {
                 {completedOrder.deliveryMethod === 'DELIVERY' ? 'Antar ke Alamat' : 'Ambil di Kebun (Self-Pickup)'}
               </dd>
             </div>
-            {completedOrder.deliveryMethod === 'DELIVERY' && completedOrder.shippingAddress && (
+            {completedOrder.deliveryMethod === 'DELIVERY' && completedOrder.deliveryAddressDisplay && (
               <div className="text-left">
                 <dt className="text-[#5A655D]">Alamat Pengantaran</dt>
-                <dd className="mt-1 font-semibold text-[#18221B]">{completedOrder.shippingAddress}</dd>
+                <dd className="mt-1 font-semibold text-[#18221B]">
+                  {completedOrder.deliveryAddressDisplay}
+                  {completedOrder.deliveryLandmark ? ` (${completedOrder.deliveryLandmark})` : ''}
+                </dd>
               </div>
             )}
             {completedOrder.pickupSchedule && (
@@ -705,11 +762,47 @@ export default function CheckoutPage() {
                 Menunggu Verifikasi Admin
               </dd>
             </div>
-            <div className="flex items-center justify-between border-t border-[#E6E1D6] pt-3">
-              <dt className="font-bold text-[#18221B]">Total Dibayar</dt>
-              <dd className="font-display text-lg font-extrabold tracking-tight text-[#1E4D2B] tabular-nums">
-                {formatRupiah(completedOrder.totalAmount)}
-              </dd>
+            <div className="space-y-2 border-t border-[#E6E1D6] pt-3">
+              <div className="flex items-center justify-between text-xs text-[#5A655D]">
+                <dt>Subtotal Komoditas</dt>
+                <dd className="font-semibold text-[#18221B] tabular-nums">
+                  {formatRupiah(completedOrder.subtotal)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between text-xs text-[#5A655D]">
+                <dt>
+                  Biaya Ongkir
+                  {completedOrder.deliveryMethod === 'DELIVERY'
+                    ? completedOrder.distanceKm !== null &&
+                      !completedOrder.isEstimatedFlat
+                      ? ` (${completedOrder.distanceKm} km)`
+                      : ' (Estimasi Flat)'
+                    : ' (Ambil di Kebun)'}
+                </dt>
+                <dd
+                  className={`font-semibold tabular-nums ${
+                    completedOrder.deliveryMethod === 'DELIVERY'
+                      ? 'text-[#18221B]'
+                      : 'text-[#1E4D2B]'
+                  }`}
+                >
+                  {completedOrder.deliveryMethod === 'DELIVERY'
+                    ? formatRupiah(completedOrder.shippingFee)
+                    : 'Gratis'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between text-xs text-[#5A655D]">
+                <dt>Biaya Layanan (2%)</dt>
+                <dd className="font-semibold text-[#18221B] tabular-nums">
+                  {formatRupiah(completedOrder.serviceFee)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between border-t border-[#E6E1D6] pt-2.5">
+                <dt className="font-bold text-[#18221B]">Total Dibayar</dt>
+                <dd className="font-display text-lg font-extrabold tracking-tight text-[#1E4D2B] tabular-nums">
+                  {formatRupiah(completedOrder.totalAmount)}
+                </dd>
+              </div>
             </div>
           </dl>
 
@@ -816,8 +909,16 @@ export default function CheckoutPage() {
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Metode pengiriman">
                 {[
-                  { value: 'SELF_PICKUP', title: 'Ambil di Kebun (Self-Pickup)', detail: 'Ambil pesanan langsung di kebun petani.' },
-                  { value: 'DELIVERY', title: 'Antar ke Alamat', detail: 'Pesanan dikirim ke alamat pilihan Anda.' },
+                  {
+                    value: 'SELF_PICKUP',
+                    title: 'Ambil di Kebun (Self-Pickup)',
+                    detail: 'Gratis ongkir · Ambil pesanan langsung di kebun petani.',
+                  },
+                  {
+                    value: 'DELIVERY',
+                    title: 'Antar ke Alamat',
+                    detail: 'Ongkir otomatis berbasis jarak peta & masuk Escrow.',
+                  },
                 ].map((method) => (
                   <label key={method.value} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${form.deliveryMethod === method.value ? 'border-[#1E4D2B] bg-[#EBF2EC]' : 'border-[#E6E1D6] bg-[#F7F4EE]/50 hover:border-[#1E4D2B]/50'}`}>
                     <input type="radio" name="deliveryMethod" value={method.value} checked={form.deliveryMethod === method.value} onChange={handleFormChange} className="mt-1 accent-[#1E4D2B]" />
@@ -875,14 +976,27 @@ export default function CheckoutPage() {
                         <label htmlFor="checkout-delivery-landmark" className="block text-xs font-semibold text-[#5A655D]">Patokan Lokasi</label>
                         <input id="checkout-delivery-landmark" name="deliveryLandmark" value={form.deliveryLandmark} onChange={handleFormChange} placeholder="Contoh: pager ijo, dekat masjid" className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-white px-3.5 py-2.5 text-sm text-[#18221B] placeholder:text-[#5A655D]/65 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20" />
                       </div>
-                      <FarmMapCard
-                        mode="picker"
+                      <LocationPickerMap
                         locationType="address"
-                        title="Titik Pengantaran di Google Maps"
-                        description="Tempel tautan Maps, tandai GPS saat ini, atau masukkan koordinat alamat tujuan."
-                        searchContext={form.deliveryAddress}
-                        value={{ address: form.deliveryAddress, latitude: form.deliveryLatitude, longitude: form.deliveryLongitude, mapsUrl: form.deliveryMapsUrl, pickupNotes: form.deliveryNote }}
+                        title="Titik Pengantaran di Peta"
+                        description="Cari nama tempat, geser pin ke titik tujuan, atau tekan tombol GPS."
+                        value={{
+                          address: form.deliveryAddress,
+                          latitude: form.deliveryLatitude,
+                          longitude: form.deliveryLongitude,
+                          mapsUrl: form.deliveryMapsUrl,
+                          landmark: form.deliveryLandmark,
+                          pickupNotes: form.deliveryNote,
+                        }}
                         onChange={updateDeliveryMap}
+                        onApplyAddress={({ fullAddress }) => {
+                          if (!fullAddress) return;
+                          setForm((prev) => ({
+                            ...prev,
+                            deliveryAddress: fullAddress,
+                          }));
+                          if (submitError) setSubmitError('');
+                        }}
                       />
                       <div>
                         <label htmlFor="checkout-delivery-note" className="block text-xs font-semibold text-[#5A655D]">Catatan untuk Petani / Kurir</label>
@@ -913,9 +1027,36 @@ export default function CheckoutPage() {
                           {form.deliveryMapsUrl && <a href={form.deliveryMapsUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex font-bold text-[#1E4D2B] underline">Buka di Google Maps</a>}
                         </div>
                       )}
-                      <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs leading-relaxed text-[#1E4D2B]">Pembayaran di checkout hanya untuk harga komoditas dalam escrow. Ongkos kirim dibayar di tempat atau disepakati bersama petani melalui WhatsApp.</div>
                     </div>
                   )}
+
+                  <div className="mt-3 rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs leading-relaxed text-[#1E4D2B]">
+                    {!feeBreakdown.isEstimatedFlat && feeBreakdown.distanceKm !== null ? (
+                      <span>
+                        Ongkos kirim sebesar{' '}
+                        <strong className="tabular-nums">
+                          {formatRupiah(shippingFee)}
+                        </strong>{' '}
+                        (jarak estimasi{' '}
+                        <strong className="tabular-nums">
+                          {feeBreakdown.distanceKm} km
+                        </strong>{' '}
+                        dari kebun petani) sudah dihitung otomatis dan termasuk
+                        dalam Total Pembayaran Escrow. Tidak perlu membayar
+                        ongkir tambahan di tempat.
+                      </span>
+                    ) : (
+                      <span>
+                        Estimasi ongkos kirim flat{' '}
+                        <strong className="tabular-nums">
+                          {formatRupiah(shippingFee)}
+                        </strong>{' '}
+                        sudah termasuk dalam Total Pembayaran Escrow. Tandai
+                        titik peta tujuan untuk menghitung ongkir presisi sesuai
+                        jarak dari kebun.
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1069,6 +1210,9 @@ export default function CheckoutPage() {
                   </p>
                   <p className="mt-0.5 text-xs font-semibold text-[#5A655D]">
                     a.n. {selectedBank.accountHolder}
+                  </p>
+                  <p className="mt-1.5 text-xs font-bold text-[#1E4D2B] tabular-nums">
+                    Nominal Transfer: {formatRupiah(totalAmount)}
                   </p>
                 </div>
                 <button
@@ -1280,14 +1424,45 @@ export default function CheckoutPage() {
                   </dd>
                 </div>
                 <div className="flex items-center justify-between text-[#5A655D]">
-                  <dt>Subtotal</dt>
+                  <dt>Subtotal Komoditas</dt>
                   <dd className="font-semibold text-[#18221B] tabular-nums">
                     {formatRupiah(subtotal)}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between text-[#5A655D]">
-                  <dt>Biaya Layanan</dt>
-                  <dd className="font-bold text-[#1E4D2B] tabular-nums">Rp 0</dd>
+                <div className="flex items-start justify-between gap-3 text-[#5A655D]">
+                  <dt>
+                    <span className="block">Biaya Ongkir</span>
+                    <span className="block text-[11px] text-[#5A655D]/85 tabular-nums">
+                      {form.deliveryMethod !== 'DELIVERY'
+                        ? 'Ambil di Kebun'
+                        : !feeBreakdown.isEstimatedFlat &&
+                            feeBreakdown.distanceKm !== null
+                          ? `Estimasi jarak ${feeBreakdown.distanceKm} km`
+                          : 'Estimasi Flat'}
+                    </span>
+                  </dt>
+                  <dd
+                    className={`shrink-0 font-bold tabular-nums ${
+                      form.deliveryMethod !== 'DELIVERY'
+                        ? 'text-[#1E4D2B]'
+                        : 'text-[#18221B]'
+                    }`}
+                  >
+                    {form.deliveryMethod !== 'DELIVERY'
+                      ? 'Gratis'
+                      : formatRupiah(shippingFee)}
+                  </dd>
+                </div>
+                <div className="flex items-start justify-between gap-3 text-[#5A655D]">
+                  <dt>
+                    <span className="block">Biaya Layanan (2%)</span>
+                    <span className="block text-[11px] text-[#5A655D]/85">
+                      Perlindungan dana Escrow TANAMIN
+                    </span>
+                  </dt>
+                  <dd className="shrink-0 font-semibold text-[#18221B] tabular-nums">
+                    {formatRupiah(serviceFee)}
+                  </dd>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#E6E1D6] pt-3.5">

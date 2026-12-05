@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Clock,
+  ExternalLink,
   MapPin,
   MessageCircle,
   Package,
@@ -13,11 +16,14 @@ import {
   Search,
   ShieldCheck,
   Sprout,
+  Truck,
   X,
 } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
-import FarmerDeliveryControls from '../../components/FarmerDeliveryControls';
+import FarmerDeliveryControls, {
+  DeliveryStatusPill,
+} from '../../components/FarmerDeliveryControls';
 import { formatPickupSchedule, formatRupiah } from '../../utils/productHelpers';
 import { loadFarmerProfile } from '../../utils/farmerHelpers';
 import {
@@ -25,6 +31,7 @@ import {
   SYNCED_ORDERS_KEY,
 } from '../../utils/locationSync';
 import {
+  DELIVERY_TRACKING_UPDATED_EVENT,
   ORDER_STATUS,
   ORDER_SYNC_UPDATED_EVENT,
   advanceFarmerOrderStatus,
@@ -36,6 +43,8 @@ import {
   buildWhatsAppUrl,
   getCustomerPhone,
 } from '../../utils/whatsappSync';
+
+const INITIAL_VISIBLE_ORDERS = 5;
 
 const ORDER_TABS = [
   { key: 'ALL', label: 'Semua' },
@@ -73,8 +82,42 @@ const STATUS_META = {
   },
 };
 
+function formatShortOrderCode(orderId) {
+  const str = String(orderId || '').trim();
+  if (!str) return '#-';
+  return str.length > 6 ? `#...${str.slice(-6)}` : `#${str}`;
+}
+
+function formatOrderDate(dateValue) {
+  if (!dateValue) return '';
+  const date = new Date(dateValue);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+function formatCommoditySummary(order, isPreOrder) {
+  const unit = isPreOrder ? 'slot' : 'kg';
+  if (Array.isArray(order.items) && order.items.length > 0) {
+    return order.items
+      .map(
+        (item) =>
+          `${item.name || item.product?.name || 'Komoditas'} • ${item.quantity || 1} ${unit}`,
+      )
+      .join(', ');
+  }
+  if (order.productName) {
+    return `${order.productName} • ${order.quantity || 1} ${unit}`;
+  }
+  return order.productSummary || 'Pesanan Hasil Tani';
+}
+
 export default function FarmerOrders() {
   const { user } = useAuth();
+  const listTopRef = useRef(null);
 
   const [orders, setOrders] = useState(() =>
     getFarmerVerifiedOrders(user, loadFarmerProfile(user)),
@@ -82,6 +125,7 @@ export default function FarmerOrders() {
   const [productTypeById, setProductTypeById] = useState({});
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ORDERS);
   const [toast, setToast] = useState(null);
 
   const syncOrders = useCallback(() => {
@@ -96,6 +140,10 @@ export default function FarmerOrders() {
   useEffect(() => {
     syncOrders();
   }, [syncOrders]);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_ORDERS);
+  }, [activeTab, searchQuery]);
 
   useEffect(() => {
     let active = true;
@@ -126,10 +174,12 @@ export default function FarmerOrders() {
       }
     };
     window.addEventListener(ORDER_SYNC_UPDATED_EVENT, syncOrders);
+    window.addEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncOrders);
     window.addEventListener(LOCATION_UPDATED_EVENT, syncOrders);
     window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, syncOrders);
+      window.removeEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncOrders);
       window.removeEventListener(LOCATION_UPDATED_EVENT, syncOrders);
       window.removeEventListener('storage', onStorage);
     };
@@ -189,6 +239,12 @@ export default function FarmerOrders() {
     });
   }, [orders, activeTab, searchQuery]);
 
+  const displayedOrders = useMemo(
+    () => filteredOrders.slice(0, visibleCount),
+    [filteredOrders, visibleCount],
+  );
+  const remainingCount = Math.max(0, filteredOrders.length - visibleCount);
+
   const isOrderPreOrder = useCallback(
     (order) => {
       if (order?.itemType === 'PRE_ORDER') return true;
@@ -223,8 +279,10 @@ export default function FarmerOrders() {
     }
   };
 
+  const farmerProfile = loadFarmerProfile(user);
+
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
       {toast && (
         <div
           role="status"
@@ -250,7 +308,7 @@ export default function FarmerOrders() {
           </h1>
           <p className="mt-1 text-sm text-[#5A655D]">
             Kelola pesanan <strong>Stok Tersedia</strong> secara langsung di
-            sini, dan kelola tahapan panen <strong>Titip Tanam</strong> melalui
+            sini, dan pantau tahapan <strong>Titip Tanam</strong> melalui
             halaman Update Progres Tanam.
           </p>
         </div>
@@ -303,7 +361,7 @@ export default function FarmerOrders() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari kode pesanan atau pembeli..."
-            className="w-full rounded-xl border border-[#E6E1D6] bg-white py-2 pr-9 pl-10 text-sm text-[#18221B] placeholder:text-[#5A655D]/70 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
+            className="w-full rounded-xl border border-[#E6E1D6] bg-white py-2.5 pr-9 pl-10 text-sm text-[#18221B] placeholder:text-[#5A655D]/70 focus:border-[#1E4D2B] focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/20"
           />
           {searchQuery && (
             <button
@@ -318,18 +376,19 @@ export default function FarmerOrders() {
         </div>
       </div>
 
-      <div className="mt-6 rounded-3xl border border-[#E6E1D6] bg-white p-6 shadow-xs sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E1D6] pb-4">
+      <div ref={listTopRef} className="mt-6 scroll-mt-24">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg font-extrabold tracking-tight text-[#18221B]">
             Daftar Pesanan dan Titip Tanam {user?.name}
           </h2>
           <span className="text-xs font-semibold text-[#5A655D] tabular-nums">
-            {filteredOrders.length} pesanan ditampilkan
+            Menampilkan {displayedOrders.length} dari {filteredOrders.length}{' '}
+            pesanan
           </span>
         </div>
 
         {filteredOrders.length === 0 ? (
-          <div className="px-4 py-14 text-center">
+          <div className="rounded-3xl border border-dashed border-[#E6E1D6] bg-white px-6 py-14 text-center shadow-xs">
             <div className="mx-auto flex h-13 w-13 items-center justify-center rounded-2xl bg-[#EBF2EC] text-[#1E4D2B]">
               <ClipboardList className="h-6 w-6" />
             </div>
@@ -367,179 +426,362 @@ export default function FarmerOrders() {
             </div>
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E6E1D6] text-xs uppercase text-[#5A655D]">
-                <tr>
-                  <th className="py-3 pr-4">Kode Pesanan</th>
-                  <th className="py-3 pr-4">Pembeli</th>
-                  <th className="py-3 pr-4">Pesanan</th>
-                  <th className="py-3 pr-4">Total Bayar</th>
-                  <th className="py-3 pr-4">Status</th>
-                  <th className="py-3 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E6E1D6]/70">
-                {filteredOrders.map((order) => {
-                  const shippingInfo = parseOrderShipping(order.shippingAddress);
-                  const isDelivery = order.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
-                  const destinationMapUrl = shippingInfo.mapsUrl || (shippingInfo.latitude && shippingInfo.longitude ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}` : '');
-                  const statusMeta =
-                    STATUS_META[order.orderStatus] ||
-                    STATUS_META[ORDER_STATUS.PERLU_DIPROSES];
-                  const isPreOrder = isOrderPreOrder(order);
-                  const isCompleted =
-                    order.orderStatus === ORDER_STATUS.COMPLETED;
+          <div className="space-y-4">
+            {displayedOrders.map((order) => {
+              const shippingInfo = parseOrderShipping(order.shippingAddress);
+              const isDelivery =
+                order.deliveryMethod === 'DELIVERY' ||
+                shippingInfo.method === 'DELIVERY';
+              const destinationMapUrl =
+                shippingInfo.mapsUrl ||
+                (shippingInfo.latitude && shippingInfo.longitude
+                  ? `https://www.google.com/maps?q=${shippingInfo.latitude},${shippingInfo.longitude}`
+                  : '');
+              const statusMeta =
+                STATUS_META[order.orderStatus] ||
+                STATUS_META[ORDER_STATUS.PERLU_DIPROSES];
+              const isPreOrder = isOrderPreOrder(order);
+              const isCompleted =
+                order.orderStatus === ORDER_STATUS.COMPLETED ||
+                order.status === ORDER_STATUS.COMPLETED;
 
-                  const farmerProfile = loadFarmerProfile(user);
-                  const customerPhone = getCustomerPhone({
-                    customerId: order.customerId,
-                    order,
-                  });
-                  const waHref = buildWhatsAppUrl({
-                    phone: customerPhone,
-                    type: isDelivery ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
-                    payload: {
-                      buyerName: order.customerName || 'Pembeli',
-                      farmerName: farmerProfile?.name || user?.name || 'Mitra Petani',
-                      farmName:
-                        farmerProfile?.farmName ||
-                        `Kebun ${farmerProfile?.name || user?.name || 'Mitra'}`,
-                      orderId: order.id,
-                      productName: order.productName || order.productSummary,
-                      quantity: order.quantity || 1,
-                      productType: isPreOrder ? 'PRE_ORDER' : 'READY_STOCK',
-                      unit: isPreOrder ? 'slot' : 'kg',
-                    },
-                  });
+              const shortCode = formatShortOrderCode(order.id);
+              const orderDateText = formatOrderDate(
+                order.createdAt || order.adminVerifiedAt || order.updatedAt,
+              );
+              const commodityDisplay = formatCommoditySummary(
+                order,
+                isPreOrder,
+              );
 
-                  const progressTargetUrl = order.productId
-                    ? `/farmer/progress?productId=${encodeURIComponent(order.productId)}`
-                    : '/farmer/progress';
+              const customerPhone = getCustomerPhone({
+                customerId: order.customerId,
+                order,
+              });
+              const waHref = buildWhatsAppUrl({
+                phone: customerPhone,
+                type: isDelivery
+                  ? WA_TEMPLATE_TYPES.FARMER_DELIVERY_UPDATE
+                  : WA_TEMPLATE_TYPES.FARMER_TO_CUSTOMER,
+                payload: {
+                  buyerName: order.customerName || 'Pembeli',
+                  farmerName:
+                    farmerProfile?.name || user?.name || 'Mitra Petani',
+                  farmName:
+                    farmerProfile?.farmName ||
+                    `Kebun ${farmerProfile?.name || user?.name || 'Mitra'}`,
+                  orderId: order.id,
+                  productName: order.productName || order.productSummary,
+                  quantity: order.quantity || 1,
+                  productType: isPreOrder ? 'PRE_ORDER' : 'READY_STOCK',
+                  unit: isPreOrder ? 'slot' : 'kg',
+                },
+              });
 
-                  return (
-                    <tr key={order.id}>
-                      <td className="py-3.5 pr-4 font-mono text-xs font-bold text-[#18221B] tabular-nums">
-                        #{order.id}
-                      </td>
-                      <td className="py-3.5 pr-4">
-                        <p className="font-semibold text-[#18221B]">
+              const progressTargetUrl = order.productId
+                ? `/farmer/progress?productId=${encodeURIComponent(order.productId)}`
+                : '/farmer/progress';
+
+              return (
+                <article
+                  key={order.id}
+                  className={`rounded-2xl border p-5 transition-all ${
+                    isCompleted
+                      ? 'border-[#E6E1D6] bg-[#FCFBF8]'
+                      : 'border-[#1E4D2B]/30 border-l-4 border-l-[#1E4D2B] bg-white shadow-xs'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold sm:text-sm ${statusMeta.badgeClass}`}
+                      >
+                        {statusMeta.waitingBuyer ? (
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                        ) : isCompleted ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        ) : null}
+                        {statusMeta.label}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                          isPreOrder
+                            ? 'border border-[#1E4D2B]/20 bg-[#EBF2EC] text-[#1E4D2B]'
+                            : 'border border-[#E6E1D6] bg-[#F7F4EE] text-[#5A655D]'
+                        }`}
+                      >
+                        {isPreOrder ? (
+                          <>
+                            <Sprout className="h-3.5 w-3.5 shrink-0" />
+                            Titip Tanam
+                          </>
+                        ) : (
+                          <>
+                            <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+                            Stok Tersedia
+                          </>
+                        )}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                          isDelivery
+                            ? 'border border-[#1E4D2B]/20 bg-white text-[#1E4D2B]'
+                            : 'border border-[#E6E1D6] bg-white text-[#5A655D]'
+                        }`}
+                      >
+                        {isDelivery ? (
+                          <>
+                            <Truck className="h-3.5 w-3.5 shrink-0" />
+                            Diantar ke Alamat
+                          </>
+                        ) : (
+                          <>
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#1E4D2B]" />
+                            Ambil di Kebun
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A655D] tabular-nums">
+                      <span
+                        title={`ID Lengkap: #${order.id}`}
+                        className="rounded-lg border border-[#E6E1D6] bg-[#F7F4EE] px-2.5 py-1 font-mono font-bold text-[#18221B]"
+                      >
+                        {shortCode}
+                      </span>
+                      {orderDateText && (
+                        <span className="inline-flex items-center gap-1 font-medium">
+                          <Calendar className="h-3.5 w-3.5 text-[#1E4D2B]" />
+                          {orderDateText}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-12">
+                    <div className="min-w-0 space-y-2.5 md:col-span-7">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#5A655D]">
+                          Pembeli
+                        </p>
+                        <h3 className="font-display mt-0.5 text-base font-bold tracking-tight text-[#1B2A1E] sm:text-lg">
                           {order.customerName}
-                        </p>
-                        <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[#1E4D2B]">
-                          <MapPin className="h-3 w-3 shrink-0" />
-                          {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun (Self-Pickup)'}
-                        </p>
-                        {isDelivery && shippingInfo.address && (
-                          <div className="mt-1 max-w-xs text-[11px] text-[#5A655D]">
-                            <p>{shippingInfo.address}</p>
-                            {shippingInfo.landmark && <p>Patokan: {shippingInfo.landmark}</p>}
-                            {destinationMapUrl && <a href={destinationMapUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex font-bold text-[#1E4D2B] underline">Buka Pin Alamat Pembeli (Maps)</a>}
+                        </h3>
+                      </div>
+
+                      {isDelivery ? (
+                        <div className="space-y-2">
+                          {shippingInfo.address && (
+                            <p className="text-sm leading-relaxed text-[#5A655D]">
+                              {shippingInfo.address}
+                            </p>
+                          )}
+                          {shippingInfo.landmark && (
+                            <p className="text-xs text-[#5A655D]">
+                              <strong className="text-[#18221B]">
+                                Patokan:
+                              </strong>{' '}
+                              {shippingInfo.landmark}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {order.paymentStatus === 'APPROVED' && (
+                              <DeliveryStatusPill
+                                orderId={order.id}
+                                isCompleted={isCompleted}
+                              />
+                            )}
+                            {destinationMapUrl && (
+                              <a
+                                href={destinationMapUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E4D2B]/25 bg-white px-3 py-1 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                              >
+                                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                <span>Buka Peta Alamat</span>
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </a>
+                            )}
                           </div>
-                        )}
-                        {isDelivery && order.paymentStatus === 'APPROVED' && <FarmerDeliveryControls orderId={order.id} onSaved={(message) => { syncOrders(); showToast(message); }} />}
-                        {order.pickupSchedule && (
-                          <p className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-2 py-0.5 text-[11px] font-semibold text-[#18221B] tabular-nums">
-                            <Calendar className="h-3 w-3 shrink-0 text-[#1E4D2B]" />
-                            Tiba: {formatPickupSchedule(order.pickupSchedule)}
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <p className="inline-flex items-center gap-1.5 text-sm text-[#5A655D]">
+                            <MapPin className="h-4 w-4 shrink-0 text-[#1E4D2B]" />
+                            <span>Pembeli mengambil langsung ke kebun</span>
                           </p>
-                        )}
-                      </td>
-                      <td className="py-3.5 pr-4">
-                        <p className="font-medium text-[#18221B]">
-                          {order.productSummary}
-                        </p>
-                        <span
-                          className={`mt-1 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            isPreOrder
-                              ? 'border border-[#1E4D2B]/20 bg-[#EBF2EC] text-[#1E4D2B]'
-                              : 'border border-[#E6E1D6] bg-[#F7F4EE] text-[#5A655D]'
-                          }`}
-                        >
-                          {isPreOrder ? (
-                            <>
-                              <Sprout className="h-3 w-3" />
-                              Titip Tanam
-                            </>
-                          ) : (
-                            <>
-                              <PackageCheck className="h-3 w-3" />
-                              Stok Tersedia
-                            </>
-                          )}
-                        </span>
-                      </td>
-                      <td className="py-3.5 pr-4 font-bold text-[#1E4D2B] tabular-nums">
-                        {formatRupiah(order.totalAmount)}
-                      </td>
-                      <td className="py-3.5 pr-4">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${statusMeta.badgeClass}`}
-                        >
-                          {statusMeta.waitingBuyer && (
-                            <Clock className="h-3 w-3 shrink-0" />
-                          )}
-                          {statusMeta.label}
-                        </span>
-                      </td>
-                      <td className="py-3.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          {isCompleted ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1E4D2B]">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Tuntas
-                            </span>
-                          ) : isPreOrder ? (
-                            <Link
-                              to={progressTargetUrl}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-3.5 py-1.5 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
-                            >
-                              <span>Kelola di Progres Tanam</span>
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </Link>
-                          ) : statusMeta.nextLabel ? (
-                            <button
-                              type="button"
-                              onClick={() => handleAdvanceStatus(order)}
-                              className="rounded-full bg-[#1E4D2B] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
-                            >
-                              {statusMeta.nextLabel}
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-3 py-1 text-[11px] font-semibold text-[#5A655D]">
-                              <Clock className="h-3 w-3 text-[#1E4D2B]" />
-                              Menunggu Konfirmasi Pembeli
-                            </span>
-                          )}
-                          {waHref ? (
-                            <a
-                              href={waHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EBF2EC] text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
-                              aria-label={`Hubungi ${order.customerName} via WhatsApp`}
-                              title={`Chat WhatsApp ${order.customerName}`}
-                            >
-                              <MessageCircle className="h-4 w-4" />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              className="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-full border border-[#E6E1D6] bg-[#F7F4EE] text-[#5A655D]/50"
-                              title="Nomor WhatsApp pembeli belum tersedia"
-                              aria-label="Nomor WhatsApp pembeli belum tersedia"
-                            >
-                              <MessageCircle className="h-4 w-4" />
-                            </button>
+                          {order.pickupSchedule && (
+                            <div>
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-3 py-1 text-xs font-semibold text-[#18221B] tabular-nums">
+                                <Calendar className="h-3.5 w-3.5 shrink-0 text-[#1E4D2B]" />
+                                Jadwal Ambil:{' '}
+                                {formatPickupSchedule(order.pickupSchedule)}
+                              </span>
+                            </div>
                           )}
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-5">
+                      <div className="flex h-full flex-col justify-between gap-3 rounded-xl border border-[#E6E1D6]/80 bg-[#F7F4EE] p-3.5 sm:p-4">
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-[#5A655D]">
+                            Komoditas Dipesan
+                          </p>
+                          <p className="mt-1 text-sm font-bold leading-snug text-[#18221B] sm:text-base">
+                            {commodityDisplay}
+                          </p>
+                        </div>
+
+                        <div className="flex items-baseline justify-between gap-2 border-t border-[#E6E1D6] pt-2.5">
+                          <span className="text-xs font-semibold text-[#5A655D]">
+                            Total Bayar
+                          </span>
+                          <span className="font-display text-lg font-extrabold tracking-tight text-[#1E4D2B] tabular-nums sm:text-xl">
+                            {formatRupiah(order.totalAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#ECE7DC] pt-3.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {waHref ? (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#1E4D2B]/25 bg-white px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                        >
+                          <MessageCircle className="h-4 w-4 shrink-0" />
+                          <span>Chat WhatsApp</span>
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]"
+                        >
+                          <MessageCircle className="h-4 w-4 shrink-0 opacity-60" />
+                          <span>WA Belum Tersedia</span>
+                        </button>
+                      )}
+
+                      {isDelivery &&
+                        order.paymentStatus === 'APPROVED' &&
+                        !isCompleted && (
+                          <FarmerDeliveryControls
+                            orderId={order.id}
+                            orderCode={shortCode}
+                            buyerName={order.customerName}
+                            address={shippingInfo.address}
+                            landmark={shippingInfo.landmark}
+                            mapsUrl={destinationMapUrl}
+                            isCompleted={isCompleted}
+                            triggerOnly
+                            buttonLabel="Update Pengantaran"
+                            buttonClassName="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#DDE9DF]"
+                            onSaved={(message) => {
+                              syncOrders();
+                              showToast(message);
+                            }}
+                          />
+                        )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {isCompleted ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B]">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span>Pesanan Tuntas</span>
+                        </span>
+                      ) : isPreOrder ? (
+                        <Link
+                          to={progressTargetUrl}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20]"
+                        >
+                          <Sprout className="h-4 w-4 shrink-0" />
+                          <span>Kelola Progres Tanam</span>
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                        </Link>
+                      ) : statusMeta.nextLabel ? (
+                        <button
+                          type="button"
+                          onClick={() => handleAdvanceStatus(order)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-center text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20]"
+                        >
+                          <PackageCheck className="h-4 w-4 shrink-0" />
+                          <span>{statusMeta.nextLabel}</span>
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-[#1E4D2B]" />
+                          <span>Menunggu Konfirmasi Pembeli</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+
+            {filteredOrders.length > INITIAL_VISIBLE_ORDERS && (
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#E6E1D6] bg-white px-5 py-4 text-center shadow-2xs">
+                <p className="text-xs font-semibold text-[#5A655D] tabular-nums">
+                  Menampilkan {displayedOrders.length} dari{' '}
+                  {filteredOrders.length} pesanan
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  {remainingCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleCount((prev) => prev + INITIAL_VISIBLE_ORDERS)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                    >
+                      <span>
+                        Lihat Pesanan Lainnya ({remainingCount} tersisa)
+                      </span>
+                      <ChevronDown className="h-4 w-4 shrink-0" />
+                    </button>
+                  )}
+
+                  {remainingCount > INITIAL_VISIBLE_ORDERS && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(filteredOrders.length)}
+                      className="inline-flex items-center rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-4 py-2.5 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#DDE9DF] sm:text-sm"
+                    >
+                      Tampilkan Semua
+                    </button>
+                  )}
+
+                  {visibleCount > INITIAL_VISIBLE_ORDERS && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVisibleCount(INITIAL_VISIBLE_ORDERS);
+                        listTopRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-4 py-2.5 text-xs font-bold text-[#5A655D] transition-colors hover:border-[#1E4D2B] hover:text-[#1E4D2B] sm:text-sm"
+                    >
+                      <span>Tampilkan Lebih Sedikit</span>
+                      <ChevronUp className="h-4 w-4 shrink-0" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

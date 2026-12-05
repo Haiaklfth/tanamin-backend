@@ -177,7 +177,16 @@ export function enqueuePayoutFromCompletedOrder(orderInfo = {}) {
     orderId,
     customerName: orderInfo.customerName || 'Pembeli TANAMIN',
     itemsSummary: orderInfo.itemsSummary || 'Pesanan Hasil Tani',
-    amount: Number(orderInfo.amount || 0),
+    amount: Number(orderInfo.farmerNetPayout ?? orderInfo.amount ?? 0),
+    grossAmount: Number(orderInfo.grossAmount ?? orderInfo.amount ?? 0),
+    subtotal: Number(orderInfo.subtotal ?? 0),
+    serviceFee: Number(orderInfo.serviceFee ?? 0),
+    shippingFee: Number(orderInfo.shippingFee ?? 0),
+    distanceKm: orderInfo.distanceKm ?? null,
+    platformCommission: Number(orderInfo.platformCommission ?? 0),
+    farmerNetPayout: Number(orderInfo.farmerNetPayout ?? orderInfo.amount ?? 0),
+    adminRevenue: Number(orderInfo.adminRevenue ?? 0),
+    deliveryMethod: orderInfo.deliveryMethod === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
     farmerId: orderInfo.farmerId || null,
     farmerUserId: orderInfo.farmerUserId || null,
     farmerName: bankInfo.farmerName || orderInfo.farmerName || 'Mitra Petani',
@@ -243,7 +252,7 @@ export function computeEscrowMetrics(pendingPayments = [], payouts = []) {
     ) {
       return sum;
     }
-    return sum + Number(item.amount || 0);
+    return sum + Number(item.grossAmount ?? item.amount ?? 0);
   }, 0);
 
   return {

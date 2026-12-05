@@ -10,11 +10,19 @@ import {
   isOrderOwnedByFarmer,
 } from './ownershipSync';
 import { enqueuePayoutFromCompletedOrder } from './adminHelpers';
+import {
+  calculatePlatformCommission,
+  calculateServiceFee,
+  encodeFeeTag,
+  parseFeeTag,
+} from './feeCalculator';
 
 const CROP_PROGRESS_STORAGE_KEY = 'tanamin_crop_progress';
 const CROP_PROGRESS_UPDATED_EVENT = 'tanamin-crop-progress-updated';
 export const DELIVERY_TRACKING_STORAGE_KEY = 'tanamin_delivery_tracking';
 export const DELIVERY_TRACKING_UPDATED_EVENT = 'tanamin-delivery-tracking-updated';
+export const ORDER_FEES_STORAGE_KEY = 'tanamin_order_fees';
+export const ORDER_FEES_UPDATED_EVENT = 'tanamin-order-fees-updated';
 
 function archiveCompletedCycleProgressLogs({
   orderId = null,
@@ -181,10 +189,12 @@ export function formatOrderShipping({
   longitude = '',
   note = '',
   farmLocationText = '',
+  feeMeta = null,
 } = {}) {
   const resolvedMapsUrl = mapsUrl || (latitude && longitude
     ? `https://www.google.com/maps?q=${latitude},${longitude}`
     : '');
+  const feeTag = feeMeta ? encodeFeeTag(feeMeta) : '';
   if (method === 'DELIVERY') {
     return [
       '[DELIVERY]',
@@ -193,12 +203,14 @@ export function formatOrderShipping({
       resolvedMapsUrl ? `Maps: ${resolvedMapsUrl}` : '',
       latitude && longitude ? `Koordinat: ${latitude}, ${longitude}` : '',
       note ? `Catatan: ${note}` : '',
+      feeTag,
     ].filter(Boolean).join(' | ');
   }
   return [
     '[SELF-PICKUP]',
     `Lokasi kebun: ${farmLocationText || address || 'Lokasi kebun petani'}`,
     note ? `Catatan: ${note}` : '',
+    feeTag,
   ].filter(Boolean).join(' | ');
 }
 
@@ -219,6 +231,7 @@ export function parseOrderShipping(shippingAddress = '') {
   const mapCoordinates = !coordinates && fields.maps
     ? fields.maps.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)|[?&](?:q|query)=(-?\d+(?:\.\d+)?)(?:%2C|,)\s*(-?\d+(?:\.\d+)?)/i)
     : null;
+  const feeMeta = fields.fee ? parseFeeTag(fields.fee) : null;
   return {
     method,
     address,
@@ -227,7 +240,294 @@ export function parseOrderShipping(shippingAddress = '') {
     latitude: coordinates?.[1] || mapCoordinates?.[1] || mapCoordinates?.[3] || '',
     longitude: coordinates?.[2] || mapCoordinates?.[2] || mapCoordinates?.[4] || '',
     note: fields.catatan || '',
+    feeMeta,
     rawText,
+  };
+}
+
+function readOrderFeesMap() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(ORDER_FEES_STORAGE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getOrderFees(orderId) {
+  if (!orderId) return null;
+  return readOrderFeesMap()[String(orderId)] || null;
+}
+
+export function saveOrderFees(orderId, breakdown = {}) {
+  if (!orderId) return null;
+  const safeNum = (val) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+  };
+
+  const subtotal = safeNum(breakdown.subtotal);
+  const serviceFee = safeNum(breakdown.serviceFee);
+  const shippingFee = safeNum(breakdown.shippingFee);
+  const platformCommission =
+    breakdown.platformCommission !== undefined
+      ? safeNum(breakdown.platformCommission)
+      : calculatePlatformCommission(subtotal);
+  const grandTotal =
+    breakdown.grandTotal !== undefined
+      ? safeNum(breakdown.grandTotal)
+      : subtotal + serviceFee + shippingFee;
+  const farmerNetPayout = Math.max(
+    0,
+    subtotal - platformCommission + shippingFee,
+  );
+  const adminRevenue = serviceFee + platformCommission;
+  const rawDist = breakdown.distanceKm;
+  const distanceKm =
+    rawDist !== null && rawDist !== undefined && Number.isFinite(Number(rawDist))
+      ? Math.round(Number(rawDist) * 10) / 10
+      : null;
+
+  const record = {
+    orderId: String(orderId),
+    method: breakdown.method === 'DELIVERY' ? 'DELIVERY' : 'PICKUP',
+    subtotal,
+    serviceFee,
+    shippingFee,
+    distanceKm,
+    isEstimatedFlat: Boolean(breakdown.isEstimatedFlat),
+    grandTotal,
+    platformCommission,
+    farmerNetPayout,
+    adminRevenue,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const all = readOrderFeesMap();
+  all[String(orderId)] = record;
+  try {
+    localStorage.setItem(ORDER_FEES_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ORDER_FEES_UPDATED_EVENT, {
+        detail: { orderId: String(orderId), data: record },
+      }),
+    );
+    window.dispatchEvent(new CustomEvent(ORDER_SYNC_UPDATED_EVENT));
+  }
+  return record;
+}
+
+export function resolveOrderFinancials(orderLike, extraMeta = null) {
+  const safeNum = (val) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+  };
+
+  const orderId =
+    orderLike?.orderId ||
+    orderLike?.order?.id ||
+    orderLike?.id ||
+    extraMeta?.orderId ||
+    null;
+  const syncedMeta = extraMeta || (orderId ? getSyncedOrder(orderId) : null);
+  const storedFees = orderId ? getOrderFees(orderId) : null;
+
+  const rawShipping =
+    orderLike?.shippingAddress ||
+    orderLike?.order?.shippingAddress ||
+    syncedMeta?.shippingAddress ||
+    '';
+  const parsedShipping = parseOrderShipping(rawShipping);
+  const method =
+    orderLike?.deliveryMethod === 'DELIVERY' ||
+    syncedMeta?.deliveryMethod === 'DELIVERY' ||
+    storedFees?.method === 'DELIVERY' ||
+    parsedShipping.method === 'DELIVERY'
+      ? 'DELIVERY'
+      : 'PICKUP';
+
+  const itemsList = Array.isArray(orderLike?.items)
+    ? orderLike.items
+    : Array.isArray(orderLike?.order?.items)
+      ? orderLike.order.items
+      : [];
+  const itemsSubtotal = itemsList.reduce((sum, item) => {
+    const itemSub = Number(item?.subtotal);
+    if (Number.isFinite(itemSub) && itemSub > 0) return sum + itemSub;
+    const unitPrice = Number(item?.price || item?.product?.price || 0);
+    const qty = Number(item?.quantity || 0);
+    if (Number.isFinite(unitPrice) && Number.isFinite(qty) && unitPrice > 0 && qty > 0) {
+      return sum + unitPrice * qty;
+    }
+    return sum;
+  }, 0);
+
+  const rawTotal = safeNum(
+    orderLike?.grandTotal ??
+      orderLike?.grossAmount ??
+      orderLike?.totalAmount ??
+      orderLike?.totalPrice ??
+      orderLike?.order?.totalAmount ??
+      orderLike?.amount ??
+      syncedMeta?.grandTotal ??
+      syncedMeta?.totalAmount ??
+      itemsSubtotal,
+  );
+
+  if (storedFees && storedFees.grandTotal > 0) {
+    const subtotal = safeNum(storedFees.subtotal);
+    const serviceFee = safeNum(storedFees.serviceFee);
+    const shippingFee = safeNum(storedFees.shippingFee);
+    const platformCommission = safeNum(storedFees.platformCommission);
+    const grandTotal = subtotal + serviceFee + shippingFee;
+    const farmerNetPayout = Math.max(
+      0,
+      subtotal - platformCommission + shippingFee,
+    );
+    const adminRevenue = serviceFee + platformCommission;
+    return {
+      subtotal,
+      serviceFee,
+      shippingFee,
+      distanceKm: storedFees.distanceKm ?? parsedShipping.feeMeta?.distanceKm ?? null,
+      isEstimatedFlat: Boolean(storedFees.isEstimatedFlat),
+      grandTotal,
+      platformCommission,
+      farmerNetPayout,
+      adminRevenue,
+      method,
+      hasFeeBreakdown: serviceFee > 0 || shippingFee > 0,
+      isLegacyFallback: false,
+    };
+  }
+
+  if (parsedShipping.feeMeta) {
+    const serviceFee = safeNum(parsedShipping.feeMeta.serviceFee);
+    const shippingFee = safeNum(parsedShipping.feeMeta.shippingFee);
+    const derivedSubtotal =
+      itemsSubtotal > 0
+        ? Math.round(itemsSubtotal)
+        : Math.max(0, rawTotal - serviceFee - shippingFee);
+    const platformCommission =
+      parsedShipping.feeMeta.platformCommission > 0
+        ? safeNum(parsedShipping.feeMeta.platformCommission)
+        : calculatePlatformCommission(derivedSubtotal);
+    const grandTotal = derivedSubtotal + serviceFee + shippingFee;
+    const farmerNetPayout = Math.max(
+      0,
+      derivedSubtotal - platformCommission + shippingFee,
+    );
+    const adminRevenue = serviceFee + platformCommission;
+    return {
+      subtotal: derivedSubtotal,
+      serviceFee,
+      shippingFee,
+      distanceKm: parsedShipping.feeMeta.distanceKm ?? null,
+      isEstimatedFlat: method === 'DELIVERY' && parsedShipping.feeMeta.distanceKm === null && shippingFee > 0,
+      grandTotal,
+      platformCommission,
+      farmerNetPayout,
+      adminRevenue,
+      method,
+      hasFeeBreakdown: serviceFee > 0 || shippingFee > 0,
+      isLegacyFallback: false,
+    };
+  }
+
+  const inlineSource =
+    orderLike?.serviceFee !== undefined ||
+    orderLike?.shippingFee !== undefined ||
+    orderLike?.platformCommission !== undefined
+      ? orderLike
+      : syncedMeta?.serviceFee !== undefined ||
+          syncedMeta?.shippingFee !== undefined
+        ? syncedMeta
+        : null;
+
+  if (inlineSource) {
+    const serviceFee = safeNum(inlineSource.serviceFee);
+    const shippingFee = safeNum(inlineSource.shippingFee);
+    const subtotal =
+      inlineSource.subtotal !== undefined
+        ? safeNum(inlineSource.subtotal)
+        : itemsSubtotal > 0
+          ? Math.round(itemsSubtotal)
+          : Math.max(0, rawTotal - serviceFee - shippingFee);
+    const platformCommission =
+      inlineSource.platformCommission !== undefined
+        ? safeNum(inlineSource.platformCommission)
+        : calculatePlatformCommission(subtotal);
+    const grandTotal = subtotal + serviceFee + shippingFee;
+    const farmerNetPayout = Math.max(
+      0,
+      subtotal - platformCommission + shippingFee,
+    );
+    const adminRevenue = serviceFee + platformCommission;
+    return {
+      subtotal,
+      serviceFee,
+      shippingFee,
+      distanceKm: inlineSource.distanceKm ?? null,
+      isEstimatedFlat: Boolean(inlineSource.isEstimatedFlat),
+      grandTotal,
+      platformCommission,
+      farmerNetPayout,
+      adminRevenue,
+      method,
+      hasFeeBreakdown: serviceFee > 0 || shippingFee > 0,
+      isLegacyFallback: false,
+    };
+  }
+
+  const roundedItemsSub = Math.round(itemsSubtotal);
+  if (roundedItemsSub > 0 && rawTotal > roundedItemsSub) {
+    const extraDiff = rawTotal - roundedItemsSub;
+    const inferredServiceFee = Math.min(
+      extraDiff,
+      calculateServiceFee(roundedItemsSub),
+    );
+    const inferredShippingFee = Math.max(0, extraDiff - inferredServiceFee);
+    const platformCommission = calculatePlatformCommission(roundedItemsSub);
+    const farmerNetPayout = Math.max(
+      0,
+      roundedItemsSub - platformCommission + inferredShippingFee,
+    );
+    const adminRevenue = inferredServiceFee + platformCommission;
+    return {
+      subtotal: roundedItemsSub,
+      serviceFee: inferredServiceFee,
+      shippingFee: inferredShippingFee,
+      distanceKm: null,
+      isEstimatedFlat: inferredShippingFee > 0,
+      grandTotal: rawTotal,
+      platformCommission,
+      farmerNetPayout,
+      adminRevenue,
+      method,
+      hasFeeBreakdown: true,
+      isLegacyFallback: false,
+    };
+  }
+
+  const fallbackSubtotal = rawTotal;
+  const fallbackCommission = calculatePlatformCommission(fallbackSubtotal);
+  return {
+    subtotal: fallbackSubtotal,
+    serviceFee: 0,
+    shippingFee: 0,
+    distanceKm: null,
+    isEstimatedFlat: false,
+    grandTotal: fallbackSubtotal,
+    platformCommission: fallbackCommission,
+    farmerNetPayout: Math.max(0, fallbackSubtotal - fallbackCommission),
+    adminRevenue: fallbackCommission,
+    method,
+    hasFeeBreakdown: false,
+    isLegacyFallback: true,
   };
 }
 
@@ -290,6 +590,23 @@ export function registerCheckoutOrder(orderId, payload = {}) {
     buildSelfPickupAddress(resolvedLocation, {
       farmName: payload.farmName,
     });
+
+  if (
+    payload.subtotal !== undefined ||
+    payload.serviceFee !== undefined ||
+    payload.shippingFee !== undefined
+  ) {
+    saveOrderFees(orderId, {
+      method: deliveryMethod,
+      subtotal: payload.subtotal ?? payload.totalAmount ?? 0,
+      serviceFee: payload.serviceFee ?? 0,
+      shippingFee: payload.shippingFee ?? 0,
+      distanceKm: payload.distanceKm ?? null,
+      isEstimatedFlat: Boolean(payload.isEstimatedFlat),
+      grandTotal: payload.grandTotal ?? payload.totalAmount ?? 0,
+      platformCommission: payload.platformCommission,
+    });
+  }
 
   return upsertSyncedOrder(orderId, {
     ...payload,
@@ -741,13 +1058,24 @@ export function confirmOrderReceivedByCustomer(
       'Kebun Mitra TANAMIN',
   });
 
+  const financials = resolveOrderFinancials(order, updated || existing);
+
   enqueuePayoutFromCompletedOrder({
     orderId: String(order.id),
     paymentId: order.payment?.id || existing.paymentId || `pay-${order.id}`,
     customerName:
       existing.recipientName || customerName || 'Pembeli TANAMIN',
     itemsSummary: itemsSummary || firstProductName,
-    amount: Number(order.totalAmount || existing.totalAmount || 0),
+    amount: financials.farmerNetPayout,
+    grossAmount: financials.grandTotal,
+    subtotal: financials.subtotal,
+    serviceFee: financials.serviceFee,
+    shippingFee: financials.shippingFee,
+    distanceKm: financials.distanceKm,
+    platformCommission: financials.platformCommission,
+    farmerNetPayout: financials.farmerNetPayout,
+    adminRevenue: financials.adminRevenue,
+    deliveryMethod: financials.method,
     farmerId: updated?.farmerProfileId || updated?.farmerId || null,
     farmerUserId: updated?.farmerId || null,
     farmerName: updated?.farmerName || 'Mitra Petani',
@@ -964,5 +1292,117 @@ export function resolveBuyerOrderState(order, synced = null, locallyCompleted = 
     needsPaymentUpload: false,
     canConfirmReceived: false,
     farmerStepLabel: 'Sedang menunggu petani menyiapkan panen di kebun',
+  };
+}
+
+export function computeAdminRevenueSummary({ payouts = [] } = {}) {
+  const safePayouts = Array.isArray(payouts) ? payouts : [];
+  const allSynced = readSyncedOrdersMap();
+
+  const realizedByOrderId = new Map();
+  const potentialByOrderId = new Map();
+
+  safePayouts.forEach((payout) => {
+    const orderId = payout?.orderId ? String(payout.orderId) : '';
+    if (!orderId) return;
+    const synced = allSynced[orderId] || null;
+    const fin = resolveOrderFinancials(payout, synced);
+    realizedByOrderId.set(orderId, {
+      orderId,
+      createdAt:
+        payout.transferredAt ||
+        payout.createdAt ||
+        synced?.completedAt ||
+        synced?.createdAt ||
+        new Date().toISOString(),
+      status: 'COMPLETED',
+      payoutStatus: payout.status || 'READY',
+      method: fin.method,
+      customerName: payout.customerName || synced?.recipientName || 'Pembeli',
+      itemsSummary:
+        payout.itemsSummary || synced?.productSummary || 'Komoditas TANAMIN',
+      ...fin,
+    });
+  });
+
+  Object.values(allSynced).forEach((entry) => {
+    if (!entry || !entry.orderId) return;
+    const orderId = String(entry.orderId);
+    if (entry.paymentStatus !== PAYMENT_STATUS.APPROVED) return;
+    const normalizedStatus = normalizeVerifiedOrderStatus(entry);
+    if (!normalizedStatus) return;
+
+    const fin = resolveOrderFinancials(entry, entry);
+    const row = {
+      orderId,
+      createdAt:
+        entry.completedAt ||
+        entry.adminVerifiedAt ||
+        entry.createdAt ||
+        entry.updatedAt ||
+        new Date().toISOString(),
+      status:
+        normalizedStatus === ORDER_STATUS.COMPLETED
+          ? 'COMPLETED'
+          : 'ESCROW_ACTIVE',
+      payoutStatus:
+        normalizedStatus === ORDER_STATUS.COMPLETED ? 'READY' : 'ESCROW',
+      method: fin.method,
+      customerName: entry.recipientName || 'Pembeli',
+      itemsSummary:
+        entry.productSummary || entry.productName || 'Komoditas TANAMIN',
+      ...fin,
+    };
+
+    if (normalizedStatus === ORDER_STATUS.COMPLETED) {
+      if (!realizedByOrderId.has(orderId)) {
+        realizedByOrderId.set(orderId, row);
+      }
+    } else if (!realizedByOrderId.has(orderId)) {
+      potentialByOrderId.set(orderId, row);
+    }
+  });
+
+  const realizedRows = Array.from(realizedByOrderId.values());
+  const potentialRows = Array.from(potentialByOrderId.values());
+
+  const sumFields = (rows) =>
+    rows.reduce(
+      (acc, row) => ({
+        totalAdminRevenue: acc.totalAdminRevenue + row.adminRevenue,
+        totalServiceFee: acc.totalServiceFee + row.serviceFee,
+        totalPlatformCommission:
+          acc.totalPlatformCommission + row.platformCommission,
+        totalGrandTotal: acc.totalGrandTotal + row.grandTotal,
+        totalFarmerNetPayout: acc.totalFarmerNetPayout + row.farmerNetPayout,
+      }),
+      {
+        totalAdminRevenue: 0,
+        totalServiceFee: 0,
+        totalPlatformCommission: 0,
+        totalGrandTotal: 0,
+        totalFarmerNetPayout: 0,
+      },
+    );
+
+  const realizedTotals = sumFields(realizedRows);
+  const potentialTotals = sumFields(potentialRows);
+
+  const allRows = [...realizedRows, ...potentialRows].sort(
+    (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
+  );
+
+  return {
+    realized: {
+      ...realizedTotals,
+      count: realizedRows.length,
+      rows: realizedRows,
+    },
+    potential: {
+      ...potentialTotals,
+      count: potentialRows.length,
+      rows: potentialRows,
+    },
+    transactions: allRows,
   };
 }

@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
-import FarmMapCard from '../../components/FarmMapCard';
+import LocationPickerMap from '../../components/LocationPickerMap';
 import {
   COMPLETED_ORDERS_STORAGE_KEY,
   REVIEWS_STORAGE_KEY,
@@ -837,16 +837,24 @@ export default function CustomerProfile() {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <FarmMapCard
-                    mode="picker"
+                  <LocationPickerMap
                     locationType="address"
-                    title="Tandai Titik Alamat Domisili di Google Maps"
-                    description="Tandai titik domisili agar alamat Anda tersimpan dengan akurat di profil."
-                    searchContext={form.city}
+                    title="Tandai Titik Alamat Domisili di Peta"
+                    description="Cari nama tempat, geser peta untuk menempatkan pin, atau tekan tombol GPS agar alamat Anda tersimpan akurat."
                     value={form.mapLocation}
                     onChange={(mapLocation) =>
                       setForm((prev) => ({ ...prev, mapLocation }))
                     }
+                    onApplyAddress={({ fullAddress, city }) => {
+                      setForm((prev) => ({
+                        ...prev,
+                        city: city || prev.city,
+                        mapLocation: {
+                          ...prev.mapLocation,
+                          address: fullAddress || prev.mapLocation.address,
+                        },
+                      }));
+                    }}
                   />
                 </div>
 

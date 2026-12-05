@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getApiErrorMessage } from '../../api/axios';
-import FarmMapCard from '../../components/FarmMapCard';
+import LocationPickerMap from '../../components/LocationPickerMap';
 import { cacheRegisteredFarmerMeta } from '../../utils/farmerHelpers';
 import { saveFarmLocation } from '../../utils/locationSync';
 import {
@@ -395,10 +395,10 @@ export default function RegisterPage() {
                     </div>
                   </div>
 
-                  <FarmMapCard
-                    mode="picker"
-                    title="Tandai Titik Lokasi Kebun di Google Maps"
-                    farmName={formData.farmName}
+                  <LocationPickerMap
+                    locationType="farm"
+                    showPickupNotes
+                    title="Tandai Titik Lokasi Kebun di Peta"
                     value={{
                       address: formData.location,
                       latitude: farmMap.latitude,
@@ -413,6 +413,13 @@ export default function RegisterPage() {
                         mapsUrl: next.mapsUrl ?? '',
                         pickupNotes: next.pickupNotes ?? '',
                       });
+                    }}
+                    onApplyAddress={({ fullAddress }) => {
+                      if (!fullAddress) return;
+                      setFormData((prev) => ({
+                        ...prev,
+                        location: fullAddress,
+                      }));
                     }}
                   />
                 </div>

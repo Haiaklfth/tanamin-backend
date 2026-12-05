@@ -967,6 +967,32 @@ app.post(
         typeof req.body.shippingAddress === "string"
           ? req.body.shippingAddress.trim()
           : "";
+      const rawServiceFee = req.body.serviceFee;
+      const rawShippingFee = req.body.shippingFee;
+      const validServiceFee =
+        rawServiceFee === undefined ||
+        rawServiceFee === null ||
+        rawServiceFee === ""
+          ? 0
+          : Number(rawServiceFee);
+      const validShippingFee =
+        rawShippingFee === undefined ||
+        rawShippingFee === null ||
+        rawShippingFee === ""
+          ? 0
+          : Number(rawShippingFee);
+
+      if (
+        !Number.isFinite(validServiceFee) ||
+        validServiceFee < 0 ||
+        !Number.isFinite(validShippingFee) ||
+        validShippingFee < 0
+      ) {
+        return res.status(400).json({
+          status: "ERROR",
+          message: "Biaya layanan dan biaya ongkir harus berupa angka minimal 0",
+        });
+      }
 
       if (fulfillmentMethod === "DELIVERY" && !shippingAddress) {
         return res.status(400).json({
@@ -1060,10 +1086,14 @@ app.post(
           });
         }
 
+        const serviceFeeCents = Math.round(validServiceFee * 100);
+        const shippingFeeCents = Math.round(validShippingFee * 100);
+        const grandTotalCents = totalCents + serviceFeeCents + shippingFeeCents;
+
         return tx.order.create({
           data: {
             customerId: req.user.userId,
-            totalAmount: (totalCents / 100).toFixed(2),
+            totalAmount: (grandTotalCents / 100).toFixed(2),
             items: {
               create: orderItems,
             },
@@ -1083,6 +1113,12 @@ app.post(
         });
       });
 
+      const responseSubtotal = Number(
+        (order.items || [])
+          .reduce((sum, item) => sum + Number(item.subtotal || 0), 0)
+          .toFixed(2),
+      );
+
       return res.status(201).json({
         status: "OK",
         message: "Pesanan berhasil dibuat",
@@ -1090,6 +1126,9 @@ app.post(
           ...order,
           fulfillmentMethod,
           shippingAddress,
+          subtotal: responseSubtotal,
+          serviceFee: Number(validServiceFee.toFixed(2)),
+          shippingFee: Number(validShippingFee.toFixed(2)),
         },
       });
     } catch (error) {

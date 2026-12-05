@@ -30,6 +30,7 @@ import {
   markOrderPaymentRejectedByAdmin,
   getSyncedOrder,
   parseOrderShipping,
+  resolveOrderFinancials,
 } from '../../utils/orderSync';
 
 const QUICK_REJECTION_REASONS = [
@@ -351,6 +352,12 @@ export default function AdminPaymentVerify() {
     [pendingPayments],
   );
 
+  const selectedPaymentFinancials = useMemo(() => {
+    if (!selectedPayment) return null;
+    const syncedMeta = getSyncedOrder(selectedPayment.orderId);
+    return resolveOrderFinancials(selectedPayment, syncedMeta);
+  }, [selectedPayment]);
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
       {toast && (
@@ -510,6 +517,7 @@ export default function AdminPaymentVerify() {
                   const paymentOrderMeta = getSyncedOrder(payment.orderId);
                   const shippingInfo = parseOrderShipping(paymentOrderMeta?.shippingAddress || payment.order?.shippingAddress);
                   const isDelivery = paymentOrderMeta?.deliveryMethod === 'DELIVERY' || shippingInfo.method === 'DELIVERY';
+                  const financials = resolveOrderFinancials(payment, paymentOrderMeta);
                   const items = payment.order?.items || [];
                   const itemsSummary = items
                     .map(
@@ -557,10 +565,17 @@ export default function AdminPaymentVerify() {
                           </p>
                         )}
                       </td>
-                      <td className="py-4 pr-4 font-bold text-[#18221B] tabular-nums">
-                        {formatRupiah(
-                          payment.amount || payment.order?.totalAmount,
-                        )}
+                      <td className="py-4 pr-4 tabular-nums">
+                        <p className="font-bold text-[#18221B]">
+                          {formatRupiah(
+                            payment.amount || payment.order?.totalAmount,
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-snug text-[#5A655D]">
+                          Subtotal {formatRupiah(financials.subtotal)} + Ongkir{' '}
+                          {formatRupiah(financials.shippingFee)} + Layanan{' '}
+                          {formatRupiah(financials.serviceFee)}
+                        </p>
                       </td>
                       <td className="py-4 pr-4 text-xs text-[#5A655D] tabular-nums">
                         {formatDateTimeId(payment.createdAt)}
@@ -779,6 +794,48 @@ export default function AdminPaymentVerify() {
                       Diunggah pada{' '}
                       {formatDateTimeId(selectedPayment.createdAt)}
                     </p>
+                    {selectedPaymentFinancials && (
+                      <dl className="mt-3 space-y-1 border-t border-[#E6E1D6] pt-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-[#5A655D]">
+                          <dt>Subtotal Komoditas</dt>
+                          <dd className="font-semibold text-[#18221B] tabular-nums">
+                            {formatRupiah(selectedPaymentFinancials.subtotal)}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[#5A655D]">
+                          <dt>
+                            Biaya Ongkir
+                            {selectedPaymentFinancials.method === 'DELIVERY'
+                              ? selectedPaymentFinancials.distanceKm !== null &&
+                                !selectedPaymentFinancials.isEstimatedFlat
+                                ? ` (${selectedPaymentFinancials.distanceKm} km)`
+                                : selectedPaymentFinancials.shippingFee > 0
+                                  ? ' (Estimasi Flat)'
+                                  : ''
+                              : ' (Ambil di Kebun)'}
+                          </dt>
+                          <dd
+                            className={`font-semibold tabular-nums ${
+                              selectedPaymentFinancials.method !== 'DELIVERY'
+                                ? 'text-[#1E4D2B]'
+                                : 'text-[#18221B]'
+                            }`}
+                          >
+                            {selectedPaymentFinancials.method !== 'DELIVERY'
+                              ? 'Gratis'
+                              : formatRupiah(
+                                  selectedPaymentFinancials.shippingFee,
+                                )}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[#5A655D]">
+                          <dt>Biaya Layanan</dt>
+                          <dd className="font-semibold text-[#18221B] tabular-nums">
+                            {formatRupiah(selectedPaymentFinancials.serviceFee)}
+                          </dd>
+                        </div>
+                      </dl>
+                    )}
                   </div>
 
                   <div className="rounded-2xl border border-[#E6E1D6] bg-white p-4">

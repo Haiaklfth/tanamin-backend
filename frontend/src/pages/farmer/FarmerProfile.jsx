@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import FarmMapCard from '../../components/FarmMapCard';
+import LocationPickerMap from '../../components/LocationPickerMap';
 import { loadFarmerProfile, saveFarmerProfile } from '../../utils/farmerHelpers';
 import { compressImageToDataUrl } from '../../utils/mediaSync';
 import { getFarmLocation, saveFarmLocation } from '../../utils/locationSync';
@@ -461,10 +461,10 @@ export default function FarmerProfile() {
           </div>
 
           <div className="mt-5">
-            <FarmMapCard
-              mode="picker"
-              title="Titik Lokasi Kebun di Google Maps"
-              farmName={form.farmName}
+            <LocationPickerMap
+              locationType="farm"
+              showPickupNotes
+              title="Titik Lokasi Kebun di Peta"
               value={{
                 address: form.location,
                 latitude: farmMap.latitude,
@@ -479,6 +479,10 @@ export default function FarmerProfile() {
                   mapsUrl: next.mapsUrl ?? '',
                   pickupNotes: next.pickupNotes ?? '',
                 });
+              }}
+              onApplyAddress={({ fullAddress }) => {
+                if (!fullAddress) return;
+                setForm((prev) => ({ ...prev, location: fullAddress }));
               }}
             />
           </div>

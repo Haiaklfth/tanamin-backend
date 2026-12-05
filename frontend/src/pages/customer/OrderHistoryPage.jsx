@@ -2,8 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   FileImage,
   Loader2,
   MapPin,
@@ -14,6 +18,7 @@ import {
   ShoppingBag,
   Star,
   Trash2,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
@@ -49,6 +54,10 @@ import {
   getFarmLocation,
 } from '../../utils/locationSync';
 import {
+  DELIVERY_TRACKING_STORAGE_KEY,
+  DELIVERY_TRACKING_UPDATED_EVENT,
+  ORDER_FEES_STORAGE_KEY,
+  ORDER_FEES_UPDATED_EVENT,
   ORDER_STATUS,
   ORDER_SYNC_UPDATED_EVENT,
   confirmOrderReceivedByCustomer,
@@ -57,8 +66,11 @@ import {
   parseOrderShipping,
   markOrderPaymentReuploaded,
   resolveBuyerOrderState,
+  resolveOrderFinancials,
   upsertSyncedOrder,
 } from '../../utils/orderSync';
+
+const INITIAL_VISIBLE_ORDERS = 3;
 
 const STATUS_TABS = [
   { key: 'ALL', label: 'Semua' },
@@ -79,9 +91,23 @@ const RATING_LABELS = {
 const ALLOWED_PROOF_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_PROOF_BYTES = 5 * 1024 * 1024;
 
+function formatShortOrderCode(orderId) {
+  const raw = String(orderId || '').trim();
+  if (!raw) return '#-';
+  if (raw.length <= 6) return `#${raw}`;
+  return `#...${raw.slice(-6)}`;
+}
+
+function getCompactDeliveryStageLabel(stage) {
+  if (stage === 'ON_THE_WAY') return 'Status Antar: Sedang Diantar';
+  if (stage === 'ARRIVED') return 'Status Antar: Pesanan Tiba';
+  return 'Status Antar: Sedang Disiapkan';
+}
+
 export default function OrderHistoryPage() {
   const { user } = useAuth();
   const uploadInputRef = useRef(null);
+  const ordersListTopRef = useRef(null);
 
   const [orders, setOrders] = useState([]);
   const [productsById, setProductsById] = useState({});
@@ -99,9 +125,11 @@ export default function OrderHistoryPage() {
   });
 
   const [activeStatus, setActiveStatus] = useState('ALL');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ORDERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [expandedOrderId, setExpandedOrderId] = useState(null);
+  const [expandedOrderIds, setExpandedOrderIds] = useState({});
+  const [copiedOrderId, setCopiedOrderId] = useState(null);
 
   const [toast, setToast] = useState(null);
 
@@ -118,6 +146,32 @@ export default function OrderHistoryPage() {
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
+  }, []);
+
+  const toggleOrderDetail = useCallback((orderId) => {
+    setExpandedOrderIds((prev) => ({
+      ...prev,
+      [orderId]: !prev[orderId],
+    }));
+  }, []);
+
+  const handleCopyOrderId = useCallback(async (orderId) => {
+    if (!orderId) return;
+    const text = String(orderId);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const tempInput = document.createElement('input');
+      tempInput.value = text;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+    }
+    setCopiedOrderId(text);
+    setTimeout(() => {
+      setCopiedOrderId((prev) => (prev === text ? null : prev));
+    }, 2000);
   }, []);
 
   useEffect(() => {
@@ -201,6 +255,8 @@ export default function OrderHistoryPage() {
         event.key === GLOBAL_FARM_LOCATIONS_KEY ||
         event.key === GLOBAL_PRODUCT_FARMERS_KEY ||
         event.key === SYNCED_ORDERS_KEY ||
+        event.key === DELIVERY_TRACKING_STORAGE_KEY ||
+        event.key === ORDER_FEES_STORAGE_KEY ||
         event.key === FARMER_CONTACTS_STORAGE_KEY
       ) {
         bump();
@@ -209,16 +265,24 @@ export default function OrderHistoryPage() {
     window.addEventListener(MEDIA_UPDATED_EVENT, bump);
     window.addEventListener(LOCATION_UPDATED_EVENT, bump);
     window.addEventListener(ORDER_SYNC_UPDATED_EVENT, bump);
+    window.addEventListener(DELIVERY_TRACKING_UPDATED_EVENT, bump);
+    window.addEventListener(ORDER_FEES_UPDATED_EVENT, bump);
     window.addEventListener(WHATSAPP_CONTACTS_UPDATED_EVENT, bump);
     window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(MEDIA_UPDATED_EVENT, bump);
       window.removeEventListener(LOCATION_UPDATED_EVENT, bump);
       window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, bump);
+      window.removeEventListener(DELIVERY_TRACKING_UPDATED_EVENT, bump);
+      window.removeEventListener(ORDER_FEES_UPDATED_EVENT, bump);
       window.removeEventListener(WHATSAPP_CONTACTS_UPDATED_EVENT, bump);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_ORDERS);
+  }, [activeStatus]);
 
   const resolvedOrders = useMemo(() => {
     const locallyCompletedIds = new Set(
@@ -256,6 +320,12 @@ export default function OrderHistoryPage() {
     if (activeStatus === 'ALL') return resolvedOrders;
     return resolvedOrders.filter(({ state }) => state.tabBucket === activeStatus);
   }, [resolvedOrders, activeStatus]);
+
+  const displayedOrders = useMemo(
+    () => filteredOrders.slice(0, visibleCount),
+    [filteredOrders, visibleCount],
+  );
+  const remainingOrdersCount = Math.max(0, filteredOrders.length - visibleCount);
 
   const handleOpenUploadModal = (order) => {
     setUploadTargetOrder(order);
@@ -340,15 +410,23 @@ export default function OrderHistoryPage() {
 
     const orderId = confirmTargetOrder.id;
     const syncedMeta = getSyncedOrder(orderId);
+    const locallyCompletedIds = readJsonStorage(
+      COMPLETED_ORDERS_STORAGE_KEY,
+      [],
+    );
+    const isLocallyCompleted =
+      Array.isArray(locallyCompletedIds) &&
+      locallyCompletedIds.some((id) => String(id) === String(orderId));
     const currentState = resolveBuyerOrderState(
       confirmTargetOrder,
       syncedMeta,
-      false,
+      isLocallyCompleted,
     );
     const orderShipping = parseOrderShipping(syncedMeta?.shippingAddress || confirmTargetOrder.shippingAddress);
     const tracking = getDeliveryTracking(orderId);
     const deliveryArrived = orderShipping.method === 'DELIVERY' && tracking?.stage === 'ARRIVED';
-    if (!currentState.canConfirmReceived && !deliveryArrived) {
+    const alreadyCompleted = currentState.orderStatus === ORDER_STATUS.COMPLETED;
+    if (!currentState.canConfirmReceived && !deliveryArrived && !alreadyCompleted) {
       setConfirmTargetOrder(null);
       return;
     }
@@ -370,18 +448,22 @@ export default function OrderHistoryPage() {
         farmName: matchedProduct?.farmer?.farmName,
       });
 
-    confirmOrderReceivedByCustomer(confirmTargetOrder, {
-      farmLocation: resolvedFarm,
-      productInfo: matchedProduct,
-      customerName: user?.name || 'Pembeli TANAMIN',
-    });
+    if (!alreadyCompleted) {
+      confirmOrderReceivedByCustomer(confirmTargetOrder, {
+        farmLocation: resolvedFarm,
+        productInfo: matchedProduct,
+        customerName: user?.name || 'Pembeli TANAMIN',
+      });
 
-    const completedIds = readJsonStorage(COMPLETED_ORDERS_STORAGE_KEY, []);
-    if (Array.isArray(completedIds) && !completedIds.includes(orderId)) {
-      localStorage.setItem(
-        COMPLETED_ORDERS_STORAGE_KEY,
-        JSON.stringify([...completedIds, orderId]),
-      );
+      if (
+        Array.isArray(locallyCompletedIds) &&
+        !locallyCompletedIds.includes(orderId)
+      ) {
+        localStorage.setItem(
+          COMPLETED_ORDERS_STORAGE_KEY,
+          JSON.stringify([...locallyCompletedIds, orderId]),
+        );
+      }
     }
 
     const existingReviews = readJsonStorage(REVIEWS_STORAGE_KEY, []);
@@ -421,9 +503,31 @@ export default function OrderHistoryPage() {
     setSyncTick((t) => t + 1);
     setConfirmTargetOrder(null);
     showToast(
-      `Pesanan #${orderId} selesai! Dana escrow kini siap dicairkan Admin ke petani. Terima kasih atas ulasan Anda.`,
+      alreadyCompleted
+        ? `Terima kasih! Ulasan Anda untuk pesanan ${formatShortOrderCode(orderId)} berhasil disimpan.`
+        : `Pesanan #${orderId} selesai! Dana escrow kini siap dicairkan Admin ke petani. Terima kasih atas ulasan Anda.`,
     );
   };
+
+  const isConfirmModalReviewOnly = useMemo(() => {
+    if (!confirmTargetOrder) return false;
+    const syncedMeta = getSyncedOrder(confirmTargetOrder.id);
+    const locallyCompletedIds = readJsonStorage(
+      COMPLETED_ORDERS_STORAGE_KEY,
+      [],
+    );
+    const isLocallyCompleted =
+      Array.isArray(locallyCompletedIds) &&
+      locallyCompletedIds.some(
+        (id) => String(id) === String(confirmTargetOrder.id),
+      );
+    const modalState = resolveBuyerOrderState(
+      confirmTargetOrder,
+      syncedMeta,
+      isLocallyCompleted,
+    );
+    return modalState.orderStatus === ORDER_STATUS.COMPLETED;
+  }, [confirmTargetOrder, syncTick]);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -523,7 +627,7 @@ export default function OrderHistoryPage() {
         </div>
       )}
 
-      <div className="mt-6 space-y-5">
+      <div ref={ordersListTopRef} className="mt-6 scroll-mt-24 space-y-5">
         {loading ? (
           [1, 2, 3].map((item) => (
             <div
@@ -573,14 +677,22 @@ export default function OrderHistoryPage() {
             </div>
           </div>
         ) : (
-          filteredOrders.map(({ order, syncedMeta, state }) => {
+          displayedOrders.map(({ order, syncedMeta, state }) => {
             const orderStatusInfo = state.orderBadge;
             const paymentStatusInfo = state.paymentBadge;
             const needsPaymentUpload = state.needsPaymentUpload;
             const deliveryInfo = parseOrderShipping(syncedMeta?.shippingAddress || order.shippingAddress);
             const isDelivery = deliveryInfo.method === 'DELIVERY';
+            const financials = resolveOrderFinancials(order, syncedMeta);
             const deliveryTracking = getDeliveryTracking(order.id);
-            const canConfirmReceived = state.canConfirmReceived || (isDelivery && state.paymentStatus === 'APPROVED' && deliveryTracking?.stage === 'ARRIVED');
+            const isOrderCompleted =
+              state.orderStatus === ORDER_STATUS.COMPLETED;
+            const canConfirmReceived =
+              !isOrderCompleted &&
+              (state.canConfirmReceived ||
+                (isDelivery &&
+                  state.paymentStatus === 'APPROVED' &&
+                  deliveryTracking?.stage === 'ARRIVED'));
             const deliveryMapsUrl = deliveryInfo.mapsUrl || buildGoogleMapsDirectionsUrl({
               address: deliveryInfo.address,
               latitude: deliveryInfo.latitude,
@@ -595,7 +707,8 @@ export default function OrderHistoryPage() {
             const firstItemName =
               firstItem?.product?.name || 'Pesanan Komoditas TANAMIN';
             const savedReview = reviewsMap[order.id];
-            const isExpanded = expandedOrderId === order.id;
+            const isExpanded = Boolean(expandedOrderIds[order.id]);
+            const canGiveReviewOnly = isOrderCompleted && !savedReview;
 
             const orderPhoto =
               syncTick >= 0
@@ -645,6 +758,26 @@ export default function OrderHistoryPage() {
             });
             const resolvedProductType =
               firstProductInfo?.type || syncedMeta?.itemType || 'READY_STOCK';
+            const unitLabel =
+              resolvedProductType === 'PRE_ORDER' ? 'slot' : 'kg';
+            const totalQuantity =
+              (order.items || []).reduce(
+                (sum, item) => sum + Number(item?.quantity || 0),
+                0,
+              ) ||
+              Number(firstItem?.quantity || syncedMeta?.quantity || 1);
+            const farmDisplayName =
+              farmLocation?.farmName ||
+              syncedMeta?.farmName ||
+              firstProductInfo?.farmer?.farmName ||
+              farmLocation?.farmerName ||
+              syncedMeta?.farmerName ||
+              'Kebun Mitra TANAMIN';
+            const pickupAddressDisplay =
+              farmLocation?.address ||
+              deliveryInfo.address ||
+              firstProductInfo?.farmer?.location ||
+              'Lokasi kebun mitra TANAMIN';
             const waUrl = buildWhatsAppUrl({
               phone: farmerPhone,
               type: isDelivery ? WA_TEMPLATE_TYPES.DELIVERY_COORDINATION : WA_TEMPLATE_TYPES.ORDER_COORDINATION,
@@ -662,300 +795,417 @@ export default function OrderHistoryPage() {
                 productName: firstItemName,
                 quantity: firstItem?.quantity || syncedMeta?.quantity || 1,
                 productType: resolvedProductType,
-                unit: resolvedProductType === 'PRE_ORDER' ? 'slot' : 'kg',
+                unit: unitLabel,
               },
             });
 
             return (
               <article
                 key={order.id}
-                className="rounded-2xl border border-[#E6E1D6] bg-white p-5 shadow-xs transition-colors hover:border-[#1E4D2B]/30 sm:p-6"
+                className="rounded-2xl border border-[#E6E1D6] bg-white p-4 shadow-xs transition-colors hover:border-[#1E4D2B]/35 sm:p-5"
               >
-                <div className="flex flex-col gap-5 sm:flex-row">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold sm:px-3 sm:py-1 sm:text-xs ${orderStatusInfo.badgeClass}`}
+                    >
+                      {orderStatusInfo.label}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#F7F4EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E4D2B] sm:py-1 sm:text-xs">
+                      {isDelivery ? (
+                        <Truck className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <MapPin className="h-3 w-3 shrink-0" />
+                      )}
+                      {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-[#5A655D] tabular-nums">
+                    <span>
+                      {new Date(order.createdAt).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </span>
+                    <span className="text-[#D8D1C2]" aria-hidden="true">
+                      •
+                    </span>
+                    <span className="font-mono font-semibold text-[#18221B]">
+                      {formatShortOrderCode(order.id)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-3.5 sm:gap-4">
                   {orderPhoto ? (
                     <img
                       src={orderPhoto}
                       alt={firstItemName}
-                      className="h-28 w-full shrink-0 rounded-xl border border-[#E6E1D6] object-cover sm:h-28 sm:w-32"
+                      className="h-14 w-14 shrink-0 rounded-xl border border-[#E6E1D6] object-cover sm:h-16 sm:w-16"
                     />
                   ) : (
                     <PhotoPlaceholder
                       tone={state.tabBucket === 'CONFIRMED' ? 'green' : 'warm'}
                       icon="wheat"
                       compact
-                      className="h-28 w-full shrink-0 rounded-xl sm:h-28 sm:w-32"
-                      iconClassName="h-8 w-8"
+                      className="h-14 w-14 shrink-0 rounded-xl sm:h-16 sm:w-16"
+                      iconClassName="h-6 w-6"
                     />
                   )}
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-bold ${orderStatusInfo.badgeClass}`}
-                        >
-                          {orderStatusInfo.label}
+                    <h2 className="font-display truncate text-base font-semibold tracking-tight text-[#1B2A1E] sm:text-lg">
+                      {firstItemName}
+                      {order.items?.length > 1
+                        ? ` +${order.items.length - 1} lainnya`
+                        : ''}
+                    </h2>
+                    <p className="mt-0.5 truncate text-xs text-[#5C6B5E] tabular-nums sm:text-sm">
+                      {totalQuantity} {unitLabel} • {farmDisplayName}
+                    </p>
+                    {isDelivery &&
+                      state.paymentStatus === 'APPROVED' &&
+                      !isOrderCompleted && (
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E4D2B]">
+                          <Truck className="h-3 w-3 shrink-0" />
+                          {getCompactDeliveryStageLabel(deliveryTracking?.stage)}
                         </span>
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-semibold ${paymentStatusInfo.badgeClass}`}
-                        >
-                          {paymentStatusInfo.label}
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#F7F4EE] px-2.5 py-1 text-xs font-semibold text-[#1E4D2B]">
-                          <MapPin className="h-3 w-3" />
-                          {isDelivery ? 'Diantar ke Alamat' : 'Ambil di Kebun'}
-                        </span>
-                        {syncedMeta?.pickupSchedule && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-medium text-[#5A655D] tabular-nums">
-                            <Clock className="h-3 w-3 text-[#1E4D2B]" />
-                            Rencana Ambil:{' '}
-                            {new Date(syncedMeta.pickupSchedule).toLocaleString(
-                              'id-ID',
-                              {
-                                day: 'numeric',
-                                month: 'short',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              },
-                            )}
-                          </span>
-                        )}
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-xs text-[#5A655D] tabular-nums">
-                        <Clock className="h-3.5 w-3.5" />
-                        {new Date(order.createdAt).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
+                      )}
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    <p className="text-[11px] font-medium text-[#6B7A6D]">
+                      Total Bayar
+                    </p>
+                    <p className="font-display text-base font-bold tracking-tight text-[#1E4D2B] tabular-nums sm:text-lg">
+                      {formatRupiah(order.totalAmount || financials.grandTotal)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#ECE7DC] pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {savedReview ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/90 bg-amber-50/85 px-2.5 py-1 text-xs font-bold text-[#18221B] tabular-nums">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        <span>{Number(savedReview.rating || 5).toFixed(1)}</span>
                       </span>
-                    </div>
-
-                    {isDelivery && (
-                      <div className="mt-3 rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
-                        <p className="font-bold">Alamat Tujuan</p>
-                        <p className="mt-1 text-[#18221B]">{deliveryInfo.address || 'Alamat pengantaran tidak tersedia.'}</p>
-                        {deliveryInfo.landmark && <p className="mt-1">Patokan: <strong>{deliveryInfo.landmark}</strong></p>}
-                        {deliveryMapsUrl && <a href={deliveryMapsUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 font-bold underline">Lihat Titik Alamat di Maps <Navigation className="h-3 w-3" /></a>}
-                      </div>
-                    )}
-
-                    {isDelivery && state.paymentStatus === 'APPROVED' && (
-                      <div className="mt-3">
-                        <DeliveryTracker stage={deliveryTracking?.stage || 'PREPARING'} courierInfo={deliveryTracking?.courierInfo} estimatedArrival={deliveryTracking?.estimatedArrival} />
-                      </div>
-                    )}
-
-                    <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <h2 className="font-display text-lg font-extrabold tracking-tight text-[#18221B]">
-                          {firstItemName}
-                          {order.items?.length > 1
-                            ? ` +${order.items.length - 1} produk lainnya`
-                            : ''}
-                        </h2>
-                        <p className="mt-0.5 font-mono text-xs text-[#5A655D] tabular-nums">
-                          ID Pesanan: #{order.id}
-                        </p>
-                      </div>
-                      <p className="font-display text-lg font-extrabold tracking-tight text-[#1E4D2B] tabular-nums">
-                        {formatRupiah(order.totalAmount)}
-                      </p>
-                    </div>
-
-                    <ul className="mt-3 space-y-1.5 rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/70 px-4 py-3 text-xs sm:text-sm">
-                      {(order.items || []).map((item) => (
-                        <li
-                          key={item.id}
-                          className="flex items-center justify-between gap-3"
-                        >
-                          <span className="font-medium text-[#18221B]">
-                            {item.product?.name || 'Produk'}{' '}
-                            <span className="text-[#5A655D] tabular-nums">
-                              × {item.quantity} kg (
-                              {formatRupiah(item.price || item.product?.price)})
-                            </span>
-                          </span>
-                          <span className="shrink-0 font-bold text-[#18221B] tabular-nums">
-                            {formatRupiah(item.subtotal)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-
-                    {needsPaymentUpload && (
-                      <div
-                        className={`mt-4 flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
-                          state.paymentStatus === 'REJECTED'
-                            ? 'border-red-200 bg-red-50 text-red-800'
-                            : 'border-amber-200 bg-amber-50 text-amber-900'
-                        }`}
+                    ) : (
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold sm:text-xs ${paymentStatusInfo.badgeClass}`}
                       >
-                        <div className="flex items-start gap-2.5 text-xs leading-relaxed">
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                          <div>
-                            {state.paymentStatus === 'REJECTED' ? (
-                              <>
-                                <p className="font-bold">
-                                  Bukti transfer sebelumnya ditolak oleh Admin
-                                </p>
-                                {state.rejectionReason && (
-                                  <p className="mt-0.5">
-                                    Alasan:{' '}
-                                    <strong>{state.rejectionReason}</strong>
-                                  </p>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <p className="font-bold">
-                                  Menunggu bukti transfer pembayaran
-                                </p>
-                                <p className="mt-0.5">
-                                  Segera transfer ke Rekening Escrow TANAMIN dan
-                                  unggah bukti transfer agar pesanan diproses.
-                                </p>
-                              </>
-                            )}
-                          </div>
-                        </div>
+                        {paymentStatusInfo.label}
+                      </span>
+                    )}
+                  </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleOpenUploadModal(order)}
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          Upload Bukti Transfer
-                        </button>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {needsPaymentUpload && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenUploadModal(order)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E4D2B] px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                      >
+                        <Upload className="h-3.5 w-3.5 shrink-0" />
+                        <span>Unggah Bukti Transfer</span>
+                      </button>
                     )}
 
                     {canConfirmReceived && (
-                      <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-[#1E4D2B]/25 bg-[#EBF2EC] p-4 sm:flex-row sm:items-center">
-                        <div className="flex items-start gap-2.5 text-xs leading-relaxed text-[#1E4D2B]">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenConfirmModal(order)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E4D2B] px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Konfirmasi Pesanan Diterima</span>
+                      </button>
+                    )}
+
+                    {canGiveReviewOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenConfirmModal(order)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E4D2B] px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                      >
+                        <Star className="h-3.5 w-3.5 shrink-0" />
+                        <span>Beri Ulasan</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => toggleOrderDetail(order.id)}
+                      aria-expanded={isExpanded}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#D8D1C2] bg-[#FAF8F4] px-3.5 py-2 text-xs font-semibold text-[#1E4D2B] transition-colors hover:border-[#1E4D2B]/30 hover:bg-[#EBF2EC] sm:text-sm"
+                    >
+                      <span>{isExpanded ? 'Tutup Detail' : 'Lihat Detail'}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 transition-transform duration-300 ease-out ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  aria-hidden={!isExpanded}
+                  className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                    isExpanded
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'pointer-events-none grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="mt-4 space-y-4 border-t border-dashed border-[#E6E1D6] pt-4">
+                      {needsPaymentUpload && (
+                        <div
+                          className={`flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
+                            state.paymentStatus === 'REJECTED'
+                              ? 'border-red-200 bg-red-50 text-red-800'
+                              : 'border-amber-200 bg-amber-50 text-amber-900'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 text-xs leading-relaxed">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                            <div>
+                              {state.paymentStatus === 'REJECTED' ? (
+                                <>
+                                  <p className="font-bold">
+                                    Bukti transfer sebelumnya ditolak oleh Admin
+                                  </p>
+                                  {state.rejectionReason && (
+                                    <p className="mt-0.5">
+                                      Alasan:{' '}
+                                      <strong>{state.rejectionReason}</strong>
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <p className="font-bold">
+                                    Menunggu bukti transfer pembayaran
+                                  </p>
+                                  <p className="mt-0.5">
+                                    Segera transfer ke Rekening Escrow TANAMIN
+                                    dan unggah bukti transfer agar pesanan
+                                    diproses.
+                                  </p>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenUploadModal(order)}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            Upload Bukti Transfer
+                          </button>
+                        </div>
+                      )}
+
+                      {canConfirmReceived && (
+                        <div className="flex items-start gap-2.5 rounded-xl border border-[#1E4D2B]/25 bg-[#EBF2EC] p-4 text-xs leading-relaxed text-[#1E4D2B]">
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                           <div>
                             <p className="font-bold">
-                              {state.orderStatus ===
-                              ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI
-                                ? 'Petani menandai hasil panen telah diambil di kebun'
-                                : 'Hasil panen sudah siap diambil di kebun petani'}
+                              {isDelivery
+                                ? 'Pesanan telah tiba di alamat tujuan Anda'
+                                : state.orderStatus ===
+                                    ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI
+                                  ? 'Petani menandai hasil panen telah diambil di kebun'
+                                  : 'Hasil panen sudah siap diambil di kebun petani'}
                             </p>
                             <p className="mt-0.5 text-[#18221B]/80">
-                              Jika hasil panen sudah Anda terima dengan baik di
-                              kebun, tekan tombol konfirmasi di bawah agar dana
+                              Jika hasil panen sudah Anda terima dengan baik,
+                              tekan tombol Konfirmasi Pesanan Diterima agar dana
                               escrow dapat diteruskan ke petani.
                             </p>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {savedReview && (
-                      <div className="mt-4 rounded-xl border border-[#E6E1D6] bg-[#EBF2EC] p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#1E4D2B]">
-                            Ulasan Anda untuk Petani
-                          </span>
-                          <div
-                            className="flex items-center gap-0.5"
-                            aria-label={`Rating ${savedReview.rating} dari 5`}
+                      {isDelivery ? (
+                        <div className="space-y-3">
+                          <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
+                            <p className="font-bold">Alamat Tujuan</p>
+                            <p className="mt-1 text-[#18221B]">
+                              {deliveryInfo.address ||
+                                'Alamat pengantaran tidak tersedia.'}
+                            </p>
+                            {deliveryInfo.landmark && (
+                              <p className="mt-1">
+                                Patokan: <strong>{deliveryInfo.landmark}</strong>
+                              </p>
+                            )}
+                            {deliveryMapsUrl && (
+                              <a
+                                href={deliveryMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-2 inline-flex items-center gap-1 font-bold underline"
+                              >
+                                Lihat Titik Alamat di Maps
+                                <Navigation className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+
+                          {state.paymentStatus === 'APPROVED' && (
+                            <DeliveryTracker
+                              stage={
+                                isOrderCompleted
+                                  ? 'COMPLETED'
+                                  : deliveryTracking?.stage || 'PREPARING'
+                              }
+                              orderStatus={state.orderStatus}
+                              isCompleted={isOrderCompleted}
+                              courierInfo={deliveryTracking?.courierInfo}
+                              estimatedArrival={
+                                deliveryTracking?.estimatedArrival
+                              }
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC]/70 p-3.5 text-xs text-[#1E4D2B]">
+                          <p className="font-bold">
+                            Lokasi Pengambilan Mandiri (Self-Pickup)
+                          </p>
+                          <p className="mt-1 font-semibold text-[#18221B]">
+                            {farmDisplayName}
+                          </p>
+                          <p className="mt-0.5 text-[#18221B]/85">
+                            {pickupAddressDisplay}
+                          </p>
+                          {syncedMeta?.pickupSchedule && (
+                            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E4D2B] tabular-nums">
+                              <Clock className="h-3 w-3 shrink-0" />
+                              Rencana Ambil:{' '}
+                              {new Date(
+                                syncedMeta.pickupSchedule,
+                              ).toLocaleString('id-ID', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/70 px-4 py-3.5 text-xs sm:text-sm">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E1D6] pb-2.5">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-[#5A655D]">
+                              ID Pesanan Lengkap
+                            </p>
+                            <p className="truncate font-mono text-xs font-bold text-[#18221B] tabular-nums">
+                              #{order.id}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderId(order.id)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
                           >
-                            {[1, 2, 3, 4, 5].map((starNum) => (
-                              <Star
-                                key={starNum}
-                                className={`h-4 w-4 ${starNum <= savedReview.rating
-                                  ? 'fill-amber-400 text-amber-400'
-                                  : 'text-[#E6E1D6]'
-                                  }`}
-                              />
-                            ))}
+                            {copiedOrderId === String(order.id) ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                Tersalin
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                Salin ID
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <ul className="space-y-1.5">
+                          {(order.items || []).map((item) => (
+                            <li
+                              key={item.id}
+                              className="flex items-center justify-between gap-3"
+                            >
+                              <span className="font-medium text-[#18221B]">
+                                {item.product?.name || 'Produk'}{' '}
+                                <span className="text-[#5A655D] tabular-nums">
+                                  × {item.quantity} {unitLabel} (
+                                  {formatRupiah(
+                                    item.price || item.product?.price,
+                                  )}
+                                  )
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-bold text-[#18221B] tabular-nums">
+                                {formatRupiah(item.subtotal)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+
+                        <div className="mt-3 space-y-1 border-t border-[#E6E1D6] pt-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-3 text-[#5A655D]">
+                            <span>Subtotal Komoditas</span>
+                            <span className="font-semibold text-[#18221B] tabular-nums">
+                              {formatRupiah(financials.subtotal)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 text-[#5A655D]">
+                            <span>
+                              Biaya Ongkir
+                              {isDelivery
+                                ? financials.distanceKm !== null &&
+                                  !financials.isEstimatedFlat
+                                  ? ` (${financials.distanceKm} km)`
+                                  : financials.shippingFee > 0
+                                    ? ' (Estimasi Flat)'
+                                    : ''
+                                : ' (Ambil di Kebun)'}
+                            </span>
+                            <span
+                              className={`font-semibold tabular-nums ${
+                                !isDelivery
+                                  ? 'text-[#1E4D2B]'
+                                  : 'text-[#18221B]'
+                              }`}
+                            >
+                              {!isDelivery
+                                ? 'Gratis'
+                                : formatRupiah(financials.shippingFee)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 text-[#5A655D]">
+                            <span>Biaya Layanan</span>
+                            <span className="font-semibold text-[#18221B] tabular-nums">
+                              {formatRupiah(financials.serviceFee)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 border-t border-[#E6E1D6] pt-2 font-bold text-[#18221B]">
+                            <span>Total Bayar</span>
+                            <span className="text-[#1E4D2B] tabular-nums">
+                              {formatRupiah(
+                                order.totalAmount || financials.grandTotal,
+                              )}
+                            </span>
                           </div>
                         </div>
-                        {savedReview.comment && (
-                          <p className="mt-1.5 text-xs leading-relaxed text-[#5A655D]">
-                            &ldquo;{savedReview.comment}&rdquo;
-                          </p>
-                        )}
                       </div>
-                    )}
 
-                    <div className="mt-4 flex flex-wrap items-center gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedOrderId(isExpanded ? null : order.id)
-                        }
-                        className="rounded-full border border-[#E6E1D6] bg-white px-4 py-2 text-xs font-bold text-[#18221B] transition-colors hover:border-[#1E4D2B] hover:text-[#1E4D2B]"
-                      >
-                        {isExpanded ? 'Tutup Detail Status' : 'Lihat Detail Status'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMapModalTarget({
-                            orderId: order.id,
-                            productName: firstItemName,
-                            farmLocation,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B] bg-white px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
-                      >
-                        <MapPin className="h-3.5 w-3.5" />
-                        Lokasi Kebun (Maps)
-                      </button>
-
-                      {directMapsUrl && (
-                        <a
-                          href={directMapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B]/10 px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
-                        >
-                          <Navigation className="h-3.5 w-3.5" />
-                          Navigasi Google Maps ke Kebun
-                        </a>
-                      )}
-
-                      {waUrl ? (
-                        <a
-                          href={waUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          {isDelivery ? 'Chat Petani / Minta Live Location WA' : 'Chat Petani via WhatsApp'}
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5 opacity-60" />
-                          Nomor WA Petani Belum Tersedia
-                        </button>
-                      )}
-
-                      {canConfirmReceived && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenConfirmModal(order)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#163A20]"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Konfirmasi Pesanan Diterima
-                        </button>
-                      )}
-                    </div>
-
-                    {isExpanded && (
-                      <div className="mt-4 rounded-xl border border-[#E6E1D6] bg-[#F7F4EE] p-4 text-xs text-[#5A655D]">
+                      <div className="rounded-xl border border-[#E6E1D6] bg-[#F7F4EE] p-4 text-xs text-[#5A655D]">
                         <p className="font-bold text-[#18221B] tabular-nums">
-                          Status Alur Escrow Pesanan #{order.id}
+                          Status Alur Escrow Pesanan{' '}
+                          {formatShortOrderCode(order.id)}
                         </p>
                         <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <div className="rounded-lg border border-[#E6E1D6] bg-white p-2.5">
@@ -993,12 +1243,161 @@ export default function OrderHistoryPage() {
                           </div>
                         </div>
                       </div>
-                    )}
+
+                      {savedReview ? (
+                        <div className="rounded-xl border border-[#E6E1D6] bg-[#EBF2EC] p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#1E4D2B]">
+                              Ulasan Anda untuk Petani
+                            </span>
+                            <div
+                              className="flex items-center gap-0.5"
+                              aria-label={`Rating ${savedReview.rating} dari 5`}
+                            >
+                              {[1, 2, 3, 4, 5].map((starNum) => (
+                                <Star
+                                  key={starNum}
+                                  className={`h-4 w-4 ${
+                                    starNum <= savedReview.rating
+                                      ? 'fill-amber-400 text-amber-400'
+                                      : 'text-[#E6E1D6]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          {savedReview.comment && (
+                            <p className="mt-1.5 text-xs leading-relaxed text-[#5A655D]">
+                              &ldquo;{savedReview.comment}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                      ) : canGiveReviewOnly ? (
+                        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#E6E1D6] bg-[#F7F4EE] p-3.5 sm:flex-row sm:items-center">
+                          <p className="text-xs font-medium text-[#5A655D]">
+                            Pesanan selesai. Bagikan pengalaman Anda untuk
+                            membantu petani mitra TANAMIN.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenConfirmModal(order)}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1E4D2B] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#163A20]"
+                          >
+                            <Star className="h-3.5 w-3.5" />
+                            Beri Ulasan
+                          </button>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMapModalTarget({
+                              orderId: order.id,
+                              productName: firstItemName,
+                              farmLocation,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B] bg-white px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#EBF2EC]"
+                        >
+                          <MapPin className="h-3.5 w-3.5" />
+                          Lokasi Kebun (Maps)
+                        </button>
+
+                        {directMapsUrl && (
+                          <a
+                            href={directMapsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B]/10 px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
+                          >
+                            <Navigation className="h-3.5 w-3.5" />
+                            Navigasi Google Maps ke Kebun
+                          </a>
+                        )}
+
+                        {waUrl ? (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF2EC] px-4 py-2 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#1E4D2B] hover:text-white"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            {isDelivery
+                              ? 'Chat Petani / Minta Live Location WA'
+                              : 'Chat Petani via WhatsApp'}
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-[#F7F4EE] px-4 py-2 text-xs font-semibold text-[#5A655D]"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5 opacity-60" />
+                            Nomor WA Petani Belum Tersedia
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </article>
             );
           })
+        )}
+
+        {!loading && filteredOrders.length > INITIAL_VISIBLE_ORDERS && (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#E6E1D6] bg-white px-5 py-4 text-center shadow-2xs">
+            <p className="text-xs font-semibold text-[#5A655D] tabular-nums">
+              Menampilkan {displayedOrders.length} dari {filteredOrders.length}{' '}
+              pesanan
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {remainingOrdersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleCount((prev) => prev + INITIAL_VISIBLE_ORDERS)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1E4D2B] px-5 py-2.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#163A20] sm:text-sm"
+                >
+                  <span>
+                    Tampilkan Pesanan Lainnya ({remainingOrdersCount} tersisa)
+                  </span>
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                </button>
+              )}
+
+              {remainingOrdersCount > INITIAL_VISIBLE_ORDERS && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(filteredOrders.length)}
+                  className="inline-flex items-center rounded-full border border-[#1E4D2B]/25 bg-[#EBF2EC] px-4 py-2.5 text-xs font-bold text-[#1E4D2B] transition-colors hover:bg-[#DDE9DF] sm:text-sm"
+                >
+                  Tampilkan Semua
+                </button>
+              )}
+
+              {visibleCount > INITIAL_VISIBLE_ORDERS && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisibleCount(INITIAL_VISIBLE_ORDERS);
+                    ordersListTopRef.current?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E6E1D6] bg-white px-4 py-2.5 text-xs font-bold text-[#5A655D] transition-colors hover:border-[#1E4D2B] hover:text-[#1E4D2B] sm:text-sm"
+                >
+                  <span>Tampilkan Lebih Sedikit</span>
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
@@ -1160,14 +1559,22 @@ export default function OrderHistoryPage() {
             <div className="flex items-start justify-between gap-4 border-b border-[#E6E1D6] pb-4">
               <div>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#EBF2EC] px-3 py-1 text-xs font-bold text-[#1E4D2B]">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Penyelesaian Pesanan
+                  {isConfirmModalReviewOnly ? (
+                    <Star className="h-3.5 w-3.5" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  {isConfirmModalReviewOnly
+                    ? 'Penilaian Pesanan'
+                    : 'Penyelesaian Pesanan'}
                 </span>
                 <h2
                   id="confirm-received-modal-title"
                   className="font-display mt-2 text-xl font-extrabold tracking-tight text-[#18221B] sm:text-2xl"
                 >
-                  Konfirmasi Pesanan Diterima
+                  {isConfirmModalReviewOnly
+                    ? 'Beri Ulasan untuk Petani'
+                    : 'Konfirmasi Pesanan Diterima'}
                 </h2>
               </div>
               <button
@@ -1279,8 +1686,14 @@ export default function OrderHistoryPage() {
                   type="submit"
                   className="flex items-center justify-center gap-2 rounded-full bg-[#1E4D2B] px-7 py-3 text-sm font-bold text-white shadow-xs transition-colors hover:bg-[#163A20]"
                 >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Selesaikan Pesanan &amp; Kirim Ulasan
+                  {isConfirmModalReviewOnly ? (
+                    <Star className="h-4 w-4" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  {isConfirmModalReviewOnly
+                    ? 'Kirim Ulasan'
+                    : 'Selesaikan Pesanan & Kirim Ulasan'}
                 </button>
               </div>
             </form>
