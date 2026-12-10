@@ -10,3 +10,4 @@ uploads/*
 /src/generated/prisma
 .DS_Store
 Thumbs.db
+data_lokal.sql
