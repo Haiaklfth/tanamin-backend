@@ -101,10 +101,70 @@ function getCompactDeliveryStageLabel(stage) {
   return 'Status Antar: Sedang Disiapkan';
 }
 
+function getFarmerUpdates(order) {
+  const raw = order?.farmerUpdates;
+  const updates = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+  const farmerIds = new Set(
+    (order?.items || []).map((item) => item?.product?.farmer?.userId).filter(Boolean),
+  );
+  const matched = updates.filter((entry) => !entry?.farmerUserId || farmerIds.has(entry.farmerUserId));
+  return matched.length ? matched : updates;
+}
+
 function getFarmerUpdate(order) {
-  const updates = Array.isArray(order?.farmerUpdates) ? order.farmerUpdates : [];
-  const farmerUserId = order?.items?.[0]?.product?.farmer?.userId;
-  return updates.find((entry) => entry?.farmerUserId === farmerUserId) || updates[0] || null;
+  return getFarmerUpdates(order).sort(
+    (a, b) => new Date(b?.updatedAt || 0) - new Date(a?.updatedAt || 0),
+  )[0] || null;
+}
+
+function getFarmerReports(order) {
+  const reports = getFarmerUpdates(order).flatMap((entry) => {
+    if (Array.isArray(entry?.reports)) return entry.reports;
+    if (Array.isArray(entry?.progressNotes)) return entry.progressNotes;
+    const note = entry?.progressNotes || entry?.progressNote;
+    return typeof note === 'string'
+      ? [{ id: entry.id, note, condition: entry.condition, percentage: entry.percentage, createdAt: entry.createdAt || entry.updatedAt }]
+      : [];
+  });
+  const orderNotes = Array.isArray(order?.progressNotes)
+    ? order.progressNotes
+    : typeof order?.progressNotes === 'string'
+      ? [{ note: order.progressNotes, condition: order.condition, percentage: order.percentage, createdAt: order.updatedAt }]
+      : [];
+  return [...reports, ...orderNotes]
+    .map((report, index) => typeof report === 'string'
+      ? { id: `progress-note-${index}`, note: report }
+      : report)
+    .filter((report) => report && (report.note || report.progressNote || report.condition))
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+}
+
+function hasDeliveryTracking(update) {
+  return ['ON_THE_WAY', 'ARRIVED'].includes(update?.deliveryStatus) ||
+    Boolean(update?.courierInfo || update?.estimatedArrival);
+}
+
+function getLatestFarmerStatus(update, reports, fallback) {
+  if (update?.deliveryStatus === 'ARRIVED') return 'Pesanan sudah tiba di alamat';
+  if (update?.deliveryStatus === 'ON_THE_WAY') return 'Pesanan sedang diantar ke alamat';
+  if (hasDeliveryTracking(update)) return 'Pengantaran sedang disiapkan petani';
+  if (reports[0]?.condition) {
+    const percentage = reports[0].percentage;
+    return `Progres petani: ${reports[0].condition}${percentage != null ? ` (${percentage}%)` : ''}`;
+  }
+  if (update?.pickupSchedule) return 'Jadwal pengambilan diperbarui petani';
+  return fallback;
+}
+
+function formatPickupSchedule(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString('id-ID', {
+        day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit',
+      });
 }
 
 export default function OrderHistoryPage() {
@@ -424,7 +484,7 @@ export default function OrderHistoryPage() {
     );
     const orderShipping = parseOrderShipping(syncedMeta?.shippingAddress || confirmTargetOrder.shippingAddress);
     const tracking = getFarmerUpdate(confirmTargetOrder);
-    const deliveryArrived = orderShipping.method === 'DELIVERY' && tracking?.deliveryStatus === 'ARRIVED';
+    const deliveryArrived = tracking?.deliveryStatus === 'ARRIVED';
     const alreadyCompleted = currentState.orderStatus === ORDER_STATUS.COMPLETED;
     if (!currentState.canConfirmReceived && !deliveryArrived && !alreadyCompleted) {
       setConfirmTargetOrder(null);
@@ -678,20 +738,30 @@ export default function OrderHistoryPage() {
           </div>
         ) : (
           displayedOrders.map(({ order, syncedMeta, state }) => {
-            const orderStatusInfo = state.orderBadge;
             const paymentStatusInfo = state.paymentBadge;
             const needsPaymentUpload = state.needsPaymentUpload;
-            const deliveryInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
-            const isDelivery = deliveryInfo.method === 'DELIVERY';
-            const financials = resolveOrderFinancials(order, syncedMeta);
+            const parsedDeliveryInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
             const deliveryTracking = getFarmerUpdate(order);
+            const farmerProgressReports = getFarmerReports(order);
+            const isDelivery = order.fulfillmentMethod === 'DELIVERY' ||
+              order.deliveryMethod === 'DELIVERY' ||
+              parsedDeliveryInfo.method === 'DELIVERY' ||
+              hasDeliveryTracking(deliveryTracking);
+            const deliveryInfo = { ...parsedDeliveryInfo, method: isDelivery ? 'DELIVERY' : 'PICKUP' };
+            const financials = resolveOrderFinancials(order, syncedMeta);
+            const farmerStatusLabel = state.paymentStatus === 'APPROVED' && state.orderStatus !== ORDER_STATUS.COMPLETED
+              ? getLatestFarmerStatus(deliveryTracking, farmerProgressReports, state.farmerStepLabel)
+              : state.farmerStepLabel;
+            const farmerHasUpdate = farmerStatusLabel !== state.farmerStepLabel;
+            const orderStatusInfo = farmerHasUpdate && state.orderStatus !== ORDER_STATUS.COMPLETED
+              ? { ...state.orderBadge, label: farmerStatusLabel }
+              : state.orderBadge;
             const isOrderCompleted =
               state.orderStatus === ORDER_STATUS.COMPLETED;
             const canConfirmReceived =
               !isOrderCompleted &&
               (state.canConfirmReceived ||
-                (isDelivery &&
-                  state.paymentStatus === 'APPROVED' &&
+                (state.paymentStatus === 'APPROVED' &&
                   deliveryTracking?.deliveryStatus === 'ARRIVED'));
             const deliveryMapsUrl = deliveryInfo.mapsUrl || buildGoogleMapsDirectionsUrl({
               address: deliveryInfo.address,
@@ -1084,29 +1154,34 @@ export default function OrderHistoryPage() {
                           <p className="mt-0.5 text-[#18221B]/85">
                             {pickupAddressDisplay}
                           </p>
-                          {(deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta?.pickupSchedule) && (
-                            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E4D2B] tabular-nums">
-                              <Clock className="h-3 w-3 shrink-0" />
-                              Rencana Ambil:{' '}
-                              {new Date(
-                                deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta.pickupSchedule,
-                              ).toLocaleString('id-ID', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </p>
-                          )}
                         </div>
                       )}
 
-                      {deliveryTracking?.reports?.[0]?.note && (
+                      {(deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta?.pickupSchedule) && (
+                        <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC]/70 p-3 text-xs text-[#1E4D2B]">
+                          <p className="font-bold">Jadwal Pengambilan dari Petani</p>
+                          <p className="mt-1 inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                            <Clock className="h-3 w-3 shrink-0" />
+                            {formatPickupSchedule(deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta.pickupSchedule)}
+                          </p>
+                        </div>
+                      )}
+
+                      {farmerProgressReports.length > 0 && (
                         <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC]/70 p-3.5 text-xs text-[#18221B]">
-                          <p className="font-bold text-[#1E4D2B]">Laporan Terbaru Petani</p>
-                          <p className="mt-1">{deliveryTracking.reports[0].condition}{deliveryTracking.reports[0].percentage != null ? ` · ${deliveryTracking.reports[0].percentage}%` : ''}</p>
-                          <p className="mt-1 leading-relaxed">{deliveryTracking.reports[0].note}</p>
+                          <p className="font-bold text-[#1E4D2B]">Riwayat Laporan Progres Petani</p>
+                          <ul className="mt-2 space-y-2">
+                            {farmerProgressReports.slice(0, 5).map((report, index) => (
+                              <li key={report.id || `${report.createdAt || 'report'}-${index}`} className="border-t border-[#1E4D2B]/10 pt-2 first:border-0 first:pt-0">
+                                <p className="font-semibold">
+                                  {report.condition || 'Pembaruan progres'}
+                                  {report.percentage != null ? ` · ${report.percentage}%` : ''}
+                                  {report.createdAt && ` · ${new Date(report.createdAt).toLocaleDateString('id-ID')}`}
+                                </p>
+                                <p className="mt-0.5 leading-relaxed">{report.note || report.progressNote}</p>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       )}
 
@@ -1232,7 +1307,7 @@ export default function OrderHistoryPage() {
                               {orderStatusInfo.label}
                             </p>
                             <p className="mt-0.5 text-[11px] text-[#5A655D]">
-                              {state.farmerStepLabel}
+                              {farmerStatusLabel}
                             </p>
                           </div>
                           <div className="rounded-lg border border-[#E6E1D6] bg-white p-2.5">

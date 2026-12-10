@@ -65,9 +65,46 @@ import {
   resolveBuyerOrderState,
 } from '../../utils/orderSync';
 
+function getFarmerUpdates(order, farmerUserId) {
+  const raw = order?.farmerUpdates;
+  const updates = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+  const matching = farmerUserId
+    ? updates.filter((entry) => !entry?.farmerUserId || entry.farmerUserId === farmerUserId)
+    : updates;
+  return matching.length ? matching : updates;
+}
+
 function getFarmerUpdate(order, farmerUserId) {
-  const updates = Array.isArray(order?.farmerUpdates) ? order.farmerUpdates : [];
-  return updates.find((entry) => entry?.farmerUserId === farmerUserId) || updates[0] || null;
+  return getFarmerUpdates(order, farmerUserId).sort(
+    (a, b) => new Date(b?.updatedAt || 0) - new Date(a?.updatedAt || 0),
+  )[0] || null;
+}
+
+function getFarmerReports(order, farmerUserId) {
+  const reports = getFarmerUpdates(order, farmerUserId).flatMap((entry) => {
+    if (Array.isArray(entry?.reports)) return entry.reports;
+    if (Array.isArray(entry?.progressNotes)) return entry.progressNotes;
+    const note = entry?.progressNotes || entry?.progressNote;
+    return typeof note === 'string'
+      ? [{ id: entry.id, note, condition: entry.condition, percentage: entry.percentage, createdAt: entry.createdAt || entry.updatedAt }]
+      : [];
+  });
+  const orderNotes = Array.isArray(order?.progressNotes)
+    ? order.progressNotes
+    : typeof order?.progressNotes === 'string'
+      ? [{ note: order.progressNotes, condition: order.condition, percentage: order.percentage, createdAt: order.updatedAt }]
+      : [];
+  return [...reports, ...orderNotes]
+    .map((report, index) => typeof report === 'string'
+      ? { id: `progress-note-${index}`, note: report }
+      : report)
+    .filter((report) => report && (report.note || report.progressNote || report.condition))
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+}
+
+function hasDeliveryTracking(update) {
+  return ['ON_THE_WAY', 'ARRIVED'].includes(update?.deliveryStatus) ||
+    Boolean(update?.courierInfo || update?.estimatedArrival);
 }
 
 function buildTimelineFromOrder(order, item, productInfo, buyerState = null) {
@@ -238,7 +275,14 @@ export default function CustomerDashboard() {
       if (order.status === 'CANCELLED' || order.status === 'COMPLETED') return;
 
       const syncedMeta = getSyncedOrder(order.id);
-      const shippingInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
+      const parsedShippingInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
+      const deliveryUpdates = getFarmerUpdates(order);
+      const hasDeliveryUpdate = deliveryUpdates.some(hasDeliveryTracking);
+      const isDelivery = order.fulfillmentMethod === 'DELIVERY' ||
+        order.deliveryMethod === 'DELIVERY' ||
+        parsedShippingInfo.method === 'DELIVERY' ||
+        hasDeliveryUpdate;
+      const shippingInfo = { ...parsedShippingInfo, method: isDelivery ? 'DELIVERY' : 'PICKUP' };
       const buyerState = resolveBuyerOrderState(
         order,
         syncedMeta,
@@ -313,7 +357,7 @@ export default function CustomerDashboard() {
           : [];
         const farmerUserId = item.product?.farmer?.userId || productInfo?.farmer?.userId;
         const farmerUpdate = getFarmerUpdate(order, farmerUserId);
-        const apiReports = (farmerUpdate?.reports || []).map((report) => ({
+        const apiReports = getFarmerReports(order, farmerUserId).map((report) => ({
           ...report,
           photoUrl: null,
           createdAt: report.createdAt || farmerUpdate.updatedAt || order.updatedAt,
@@ -337,6 +381,10 @@ export default function CustomerDashboard() {
 
         const phase = !isPaymentApproved
           ? 'Menunggu Verifikasi Pembayaran Admin'
+          : farmerUpdate?.deliveryStatus === 'ARRIVED'
+            ? 'Pesanan sudah tiba di alamat'
+            : farmerUpdate?.deliveryStatus === 'ON_THE_WAY'
+              ? 'Pesanan sedang diantar ke alamat'
           : buyerState.orderStatus === ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI
             ? 'Menunggu Konfirmasi Penerimaan Anda'
             : buyerState.orderStatus === ORDER_STATUS.SIAP_DIAMBIL
@@ -347,6 +395,10 @@ export default function CustomerDashboard() {
 
         const statusLabel = !isPaymentApproved
           ? 'Menunggu Verifikasi Pembayaran Admin'
+          : farmerUpdate?.deliveryStatus === 'ARRIVED'
+            ? 'Pesanan sudah tiba di alamat'
+            : farmerUpdate?.deliveryStatus === 'ON_THE_WAY'
+              ? 'Pesanan sedang diantar'
           : buyerState.orderStatus === ORDER_STATUS.MENUNGGU_KONFIRMASI_PEMBELI
             ? 'Menunggu Konfirmasi Penerimaan'
             : buyerState.orderStatus === ORDER_STATUS.SIAP_DIAMBIL ||
@@ -429,6 +481,8 @@ export default function CustomerDashboard() {
           deliveryMethod: shippingInfo.method,
           deliveryAddressInfo: shippingInfo,
           deliveryTracking: farmerUpdate,
+          pickupSchedule: farmerUpdate?.pickupSchedule || order.pickupSchedule || '',
+          farmerReports: apiReports,
         });
       });
     });
@@ -795,13 +849,25 @@ export default function CustomerDashboard() {
                           )}
                         </div>
                         {project.isPaymentApproved && <DeliveryTracker stage={project.deliveryTracking?.deliveryStatus || 'PREPARING'} courierInfo={project.deliveryTracking?.courierInfo} estimatedArrival={project.deliveryTracking?.estimatedArrival} />}
-                        {project.deliveryTracking?.reports?.[0]?.note && (
-                          <div className="rounded-xl border border-[#1E4D2B]/15 bg-white p-3 text-xs text-[#18221B]">
-                            <p className="font-bold text-[#1E4D2B]">Laporan Terbaru Petani</p>
-                            <p className="mt-1">{project.deliveryTracking.reports[0].condition}{project.deliveryTracking.reports[0].percentage != null ? ` · ${project.deliveryTracking.reports[0].percentage}%` : ''}</p>
-                            <p className="mt-1 leading-relaxed">{project.deliveryTracking.reports[0].note}</p>
-                          </div>
-                        )}
+                      </div>
+                    )}
+                    {project.pickupSchedule && (
+                      <div className="mt-3 rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC] p-3.5 text-xs text-[#1E4D2B]">
+                        <p className="font-bold">Jadwal Ambil dari Petani</p>
+                        <p className="mt-1 text-[#18221B]">{project.pickupSchedule}</p>
+                      </div>
+                    )}
+                    {project.farmerReports?.length > 0 && (
+                      <div className="mt-3 rounded-xl border border-[#1E4D2B]/15 bg-white p-3.5 text-xs text-[#18221B]">
+                        <p className="font-bold text-[#1E4D2B]">Riwayat Laporan Progres Petani</p>
+                        <ul className="mt-2 space-y-2">
+                          {project.farmerReports.slice(0, 5).map((report, index) => (
+                            <li key={report.id || `${report.createdAt || 'report'}-${index}`} className="border-t border-[#1E4D2B]/10 pt-2 first:border-0 first:pt-0">
+                              <p className="font-semibold">{report.condition || 'Pembaruan progres'}{report.percentage != null ? ` · ${report.percentage}%` : ''}</p>
+                              <p className="mt-0.5 leading-relaxed">{report.note || report.progressNote}</p>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
                     )}
 
