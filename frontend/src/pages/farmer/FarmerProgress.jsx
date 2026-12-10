@@ -354,7 +354,7 @@ export default function FarmerProgress() {
     }
   };
 
-  const handleSaveProgress = (event) => {
+  const handleSaveProgress = async (event) => {
     event.preventDefault();
     if (!activeEditingProject) return;
 
@@ -371,6 +371,30 @@ export default function FarmerProgress() {
     const activeOrderIds = activeEditingProject.activeOrders.map((o) =>
       String(o.id),
     );
+
+    if (activeOrderIds.length > 0) {
+      const report = {
+        id: progressId,
+        condition,
+        percentage: effectivePercent,
+        note: note.trim() || `Pembaruan kondisi lahan: ${condition}.`,
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        const results = await Promise.allSettled(
+          activeOrderIds.map((orderId) =>
+            api.patch(`/orders/${encodeURIComponent(orderId)}/farmer-update`, { report }),
+          ),
+        );
+        if (results.some((result) => result.status === 'rejected')) {
+          showToast('Laporan belum tersimpan ke server. Periksa koneksi lalu coba lagi.');
+          return;
+        }
+      } catch {
+        showToast('Laporan belum tersimpan ke server. Periksa koneksi lalu coba lagi.');
+        return;
+      }
+    }
 
     const newEntry = {
       id: progressId,

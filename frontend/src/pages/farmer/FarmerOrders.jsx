@@ -623,6 +623,14 @@ export default function FarmerOrders() {
                               </span>
                             </div>
                           )}
+                          <FarmerDeliveryControls
+                            orderId={order.id}
+                            orderCode={shortCode}
+                            buyerName={order.customerName}
+                            isCompleted={isCompleted}
+                            buttonLabel="Update Jadwal / Laporan"
+                            onSaved={showToast}
+                          />
                         </div>
                       )}
                     </div>

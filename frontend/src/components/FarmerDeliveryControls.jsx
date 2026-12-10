@@ -10,13 +10,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import {
-  DELIVERY_TRACKING_STORAGE_KEY,
-  DELIVERY_TRACKING_UPDATED_EVENT,
-  ORDER_SYNC_UPDATED_EVENT,
-  getDeliveryTracking,
-  saveDeliveryTracking,
-} from '../utils/orderSync';
+import api from '../api/axios';
 
 const DELIVERY_STAGES = [
   {
@@ -50,28 +44,14 @@ function getStageMeta(stageValue) {
 }
 
 export function DeliveryStatusPill({ orderId, isCompleted = false }) {
-  const [savedTracking, setSavedTracking] = useState(() =>
-    getDeliveryTracking(orderId),
-  );
+  const [savedTracking, setSavedTracking] = useState(null);
 
   useEffect(() => {
-    const syncTracking = () => {
-      setSavedTracking(getDeliveryTracking(orderId));
-    };
-    const onStorage = (event) => {
-      if (!event.key || event.key === DELIVERY_TRACKING_STORAGE_KEY) {
-        syncTracking();
-      }
-    };
-    syncTracking();
-    window.addEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncTracking);
-    window.addEventListener(ORDER_SYNC_UPDATED_EVENT, syncTracking);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncTracking);
-      window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, syncTracking);
-      window.removeEventListener('storage', onStorage);
-    };
+    let active = true;
+    api.get(`/orders/${encodeURIComponent(orderId)}/farmer-update`)
+      .then(({ data }) => { if (active) setSavedTracking(data?.data || null); })
+      .catch(() => { if (active) setSavedTracking(null); });
+    return () => { active = false; };
   }, [orderId]);
 
   if (isCompleted) {
@@ -88,15 +68,15 @@ export function DeliveryStatusPill({ orderId, isCompleted = false }) {
     );
   }
 
-  const activeStageMeta = getStageMeta(savedTracking?.stage || 'PREPARING');
+  const activeStageMeta = getStageMeta(savedTracking?.deliveryStatus || 'PREPARING');
 
   return (
     <span
       className={`inline-flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${activeStageMeta.pillClass}`}
     >
-      {savedTracking?.stage === 'ON_THE_WAY' ? (
+      {savedTracking?.deliveryStatus === 'ON_THE_WAY' ? (
         <Truck className="h-3.5 w-3.5 shrink-0" />
-      ) : savedTracking?.stage === 'ARRIVED' ? (
+      ) : savedTracking?.deliveryStatus === 'ARRIVED' ? (
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
       ) : (
         <Package className="h-3.5 w-3.5 shrink-0" />
@@ -129,37 +109,32 @@ export default function FarmerDeliveryControls({
   buttonClassName = '',
   onSaved,
 }) {
-  const [savedTracking, setSavedTracking] = useState(() =>
-    getDeliveryTracking(orderId),
-  );
+  const [savedTracking, setSavedTracking] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
-  const [stage, setStage] = useState(() => savedTracking?.stage || 'PREPARING');
+  const [stage, setStage] = useState(() => savedTracking?.deliveryStatus || 'PREPARING');
   const [courierInfo, setCourierInfo] = useState(
     () => savedTracking?.courierInfo || '',
   );
   const [estimatedArrival, setEstimatedArrival] = useState(
     () => savedTracking?.estimatedArrival || '',
   );
+  const [pickupSchedule, setPickupSchedule] = useState('');
   const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
-    const syncTracking = () => {
-      setSavedTracking(getDeliveryTracking(orderId));
-    };
-    const onStorage = (event) => {
-      if (!event.key || event.key === DELIVERY_TRACKING_STORAGE_KEY) {
-        syncTracking();
-      }
-    };
-    syncTracking();
-    window.addEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncTracking);
-    window.addEventListener(ORDER_SYNC_UPDATED_EVENT, syncTracking);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(DELIVERY_TRACKING_UPDATED_EVENT, syncTracking);
-      window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, syncTracking);
-      window.removeEventListener('storage', onStorage);
-    };
+    let active = true;
+    api.get(`/orders/${encodeURIComponent(orderId)}/farmer-update`)
+      .then(({ data }) => {
+        if (!active) return;
+        const latest = data?.data || null;
+        setSavedTracking(latest);
+        setStage(latest?.deliveryStatus || 'PREPARING');
+        setCourierInfo(latest?.courierInfo || '');
+        setEstimatedArrival(latest?.estimatedArrival || '');
+        setPickupSchedule(latest?.pickupSchedule || '');
+      })
+      .catch(() => { if (active) setSavedTracking(null); });
+    return () => { active = false; };
   }, [orderId]);
 
   useEffect(() => {
@@ -188,30 +163,34 @@ export default function FarmerDeliveryControls({
   }, [justSaved]);
 
   const handleOpenModal = () => {
-    const latest = getDeliveryTracking(orderId);
+    const latest = savedTracking || {};
     setSavedTracking(latest);
-    setStage(latest?.stage || 'PREPARING');
+    setStage(latest?.deliveryStatus || 'PREPARING');
     setCourierInfo(latest?.courierInfo || '');
     setEstimatedArrival(latest?.estimatedArrival || '');
+    setPickupSchedule(latest?.pickupSchedule || '');
     setIsOpen(true);
   };
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault();
-    const updated = saveDeliveryTracking(orderId, {
-      stage,
-      courierInfo,
-      estimatedArrival,
-    });
-    setSavedTracking(updated);
-    setIsOpen(false);
-    setJustSaved(true);
-    onSaved?.(
-      'Status pengantaran berhasil diperbarui. Pembeli dapat melihat tracker di Pesanan Saya.',
-    );
+    try {
+      const { data } = await api.patch(`/orders/${encodeURIComponent(orderId)}/farmer-update`, {
+        deliveryStatus: stage,
+        courierInfo,
+        estimatedArrival,
+        pickupSchedule,
+      });
+      setSavedTracking(data?.data || null);
+      setIsOpen(false);
+      setJustSaved(true);
+      onSaved?.('Status pengantaran berhasil diperbarui dan tersimpan untuk Pembeli.');
+    } catch {
+      onSaved?.('Gagal menyimpan status pengantaran ke server. Coba lagi.');
+    }
   };
 
-  const activeStageMeta = getStageMeta(savedTracking?.stage || 'PREPARING');
+  const activeStageMeta = getStageMeta(savedTracking?.deliveryStatus || 'PREPARING');
   const displayOrderCode = orderCode || `#${orderId}`;
 
   if (isCompleted) {
@@ -370,6 +349,22 @@ export default function FarmerDeliveryControls({
                       className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/55 px-3.5 py-2.5 text-xs text-[#18221B] placeholder:text-[#5A655D]/60 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/15 sm:text-sm"
                     />
                   </div>
+                  <div>
+                    <label
+                      htmlFor={`pickup-schedule-${orderId}`}
+                      className="block text-xs font-bold text-[#18221B]"
+                    >
+                      Jadwal Ambil
+                    </label>
+                    <input
+                      id={`pickup-schedule-${orderId}`}
+                      type="text"
+                      value={pickupSchedule}
+                      onChange={(event) => setPickupSchedule(event.target.value)}
+                      placeholder="Contoh: 12 Desember, pukul 09.00"
+                      className="mt-1.5 w-full rounded-xl border border-[#E6E1D6] bg-[#F7F4EE]/55 px-3.5 py-2.5 text-xs text-[#18221B] placeholder:text-[#5A655D]/60 focus:border-[#1E4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E4D2B]/15 sm:text-sm"
+                    />
+                  </div>
 
                   <div>
                     <label
@@ -421,9 +416,9 @@ export default function FarmerDeliveryControls({
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${activeStageMeta.pillClass}`}
           >
-            {savedTracking?.stage === 'ON_THE_WAY' ? (
+            {savedTracking?.deliveryStatus === 'ON_THE_WAY' ? (
               <Truck className="h-3 w-3 shrink-0" />
-            ) : savedTracking?.stage === 'ARRIVED' ? (
+            ) : savedTracking?.deliveryStatus === 'ARRIVED' ? (
               <CheckCircle2 className="h-3 w-3 shrink-0" />
             ) : (
               <Package className="h-3 w-3 shrink-0" />

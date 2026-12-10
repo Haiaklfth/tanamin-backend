@@ -61,10 +61,14 @@ import {
   ORDER_SYNC_UPDATED_EVENT,
   PAYMENT_STATUS,
   getSyncedOrder,
-  getDeliveryTracking,
   parseOrderShipping,
   resolveBuyerOrderState,
 } from '../../utils/orderSync';
+
+function getFarmerUpdate(order, farmerUserId) {
+  const updates = Array.isArray(order?.farmerUpdates) ? order.farmerUpdates : [];
+  return updates.find((entry) => entry?.farmerUserId === farmerUserId) || updates[0] || null;
+}
 
 function buildTimelineFromOrder(order, item, productInfo, buyerState = null) {
   const createdDate = new Date(order.createdAt).toLocaleDateString('id-ID', {
@@ -234,7 +238,7 @@ export default function CustomerDashboard() {
       if (order.status === 'CANCELLED' || order.status === 'COMPLETED') return;
 
       const syncedMeta = getSyncedOrder(order.id);
-      const shippingInfo = parseOrderShipping(syncedMeta?.shippingAddress || order.shippingAddress);
+      const shippingInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
       const buyerState = resolveBuyerOrderState(
         order,
         syncedMeta,
@@ -278,7 +282,7 @@ export default function CustomerDashboard() {
             fallbackAddress: productInfo?.farmer?.location,
           });
 
-        const matchingLogs = isPaymentApproved
+        const localMatchingLogs = isPaymentApproved
           ? allCropLogs.filter((log) => {
               if (!log || log.archived) return false;
               const matchesOrderScope =
@@ -307,6 +311,16 @@ export default function CustomerDashboard() {
               );
             })
           : [];
+        const farmerUserId = item.product?.farmer?.userId || productInfo?.farmer?.userId;
+        const farmerUpdate = getFarmerUpdate(order, farmerUserId);
+        const apiReports = (farmerUpdate?.reports || []).map((report) => ({
+          ...report,
+          photoUrl: null,
+          createdAt: report.createdAt || farmerUpdate.updatedAt || order.updatedAt,
+        }));
+        const matchingLogs = [...localMatchingLogs, ...apiReports].sort(
+          (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
+        );
         const latestLog = matchingLogs[0] || null;
 
         const isReadyForPickup =
@@ -414,7 +428,7 @@ export default function CustomerDashboard() {
           timeline: farmerTimeline,
           deliveryMethod: shippingInfo.method,
           deliveryAddressInfo: shippingInfo,
-          deliveryTracking: getDeliveryTracking(order.id),
+          deliveryTracking: farmerUpdate,
         });
       });
     });
@@ -780,7 +794,14 @@ export default function CustomerDashboard() {
                             </a>
                           )}
                         </div>
-                        {project.isPaymentApproved && <DeliveryTracker stage={project.deliveryTracking?.stage || 'PREPARING'} courierInfo={project.deliveryTracking?.courierInfo} estimatedArrival={project.deliveryTracking?.estimatedArrival} />}
+                        {project.isPaymentApproved && <DeliveryTracker stage={project.deliveryTracking?.deliveryStatus || 'PREPARING'} courierInfo={project.deliveryTracking?.courierInfo} estimatedArrival={project.deliveryTracking?.estimatedArrival} />}
+                        {project.deliveryTracking?.reports?.[0]?.note && (
+                          <div className="rounded-xl border border-[#1E4D2B]/15 bg-white p-3 text-xs text-[#18221B]">
+                            <p className="font-bold text-[#1E4D2B]">Laporan Terbaru Petani</p>
+                            <p className="mt-1">{project.deliveryTracking.reports[0].condition}{project.deliveryTracking.reports[0].percentage != null ? ` · ${project.deliveryTracking.reports[0].percentage}%` : ''}</p>
+                            <p className="mt-1 leading-relaxed">{project.deliveryTracking.reports[0].note}</p>
+                          </div>
+                        )}
                       </div>
                     )}
 

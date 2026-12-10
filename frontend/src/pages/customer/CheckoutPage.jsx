@@ -492,6 +492,7 @@ export default function CheckoutPage() {
           items: [{ productId: item.id, quantity }],
           fulfillmentMethod: form.deliveryMethod,
           shippingAddress,
+          pickupSchedule: form.pickupSchedule.trim(),
           serviceFee: feeBreakdown.serviceFee,
           shippingFee: feeBreakdown.shippingFee,
         });

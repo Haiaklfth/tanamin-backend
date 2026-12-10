@@ -1094,6 +1094,12 @@ app.post(
           data: {
             customerId: req.user.userId,
             totalAmount: (grandTotalCents / 100).toFixed(2),
+            fulfillmentMethod,
+            shippingAddress: shippingAddress || null,
+            pickupSchedule:
+              typeof req.body.pickupSchedule === "string"
+                ? req.body.pickupSchedule.trim().slice(0, 100)
+                : null,
             items: {
               create: orderItems,
             },
@@ -1150,6 +1156,103 @@ app.post(
 );
 
 app.get(
+  "/api/orders/:orderId/farmer-update",
+  authenticateToken,
+  authorizeRoles("FARMER"),
+  async (req, res) => {
+    try {
+      const order = await prisma.order.findFirst({
+        where: {
+          id: req.params.orderId,
+          items: { some: { product: { farmer: { userId: req.user.userId } } } },
+        },
+        select: { farmerUpdates: true, pickupSchedule: true },
+      });
+      if (!order) {
+        return res.status(404).json({ status: "ERROR", message: "Pesanan tidak ditemukan" });
+      }
+      const updates = Array.isArray(order.farmerUpdates) ? order.farmerUpdates : [];
+      const update = updates.find((entry) => entry?.farmerUserId === req.user.userId) || null;
+      return res.json({
+        status: "OK",
+        data: update ? { ...update, pickupSchedule: update.pickupSchedule || order.pickupSchedule || "" } : { pickupSchedule: order.pickupSchedule || "" },
+      });
+    } catch (error) {
+      console.error("Error mengambil update pengantaran:", error);
+      return res.status(500).json({ status: "ERROR", message: "Gagal mengambil update pesanan" });
+    }
+  },
+);
+
+app.patch(
+  "/api/orders/:orderId/farmer-update",
+  authenticateToken,
+  authorizeRoles("FARMER"),
+  async (req, res) => {
+    try {
+      const { deliveryStatus, courierInfo, estimatedArrival, pickupSchedule, report } = req.body || {};
+      if (deliveryStatus !== undefined && !["PREPARING", "ON_THE_WAY", "ARRIVED"].includes(deliveryStatus)) {
+        return res.status(400).json({ status: "ERROR", message: "Status pengantaran tidak valid" });
+      }
+      if (report !== undefined && (!report || typeof report !== "object" || typeof report.note !== "string")) {
+        return res.status(400).json({ status: "ERROR", message: "Laporan petani tidak valid" });
+      }
+      const order = await prisma.order.findFirst({
+        where: {
+          id: req.params.orderId,
+          items: { some: { product: { farmer: { userId: req.user.userId } } } },
+        },
+        select: { id: true, farmerUpdates: true, payment: { select: { status: true } } },
+      });
+      if (!order) {
+        return res.status(404).json({ status: "ERROR", message: "Pesanan tidak ditemukan" });
+      }
+      if (order.payment?.status !== "APPROVED") {
+        return res.status(403).json({ status: "ERROR", message: "Pesanan belum terverifikasi untuk diperbarui" });
+      }
+      const updates = Array.isArray(order.farmerUpdates) ? [...order.farmerUpdates] : [];
+      const index = updates.findIndex((entry) => entry?.farmerUserId === req.user.userId);
+      const previous = index >= 0 ? updates[index] : { farmerUserId: req.user.userId, reports: [] };
+      const reports = Array.isArray(previous.reports) ? [...previous.reports] : [];
+      if (report !== undefined) {
+        reports.unshift({
+          id: typeof report.id === "string" ? report.id.slice(0, 80) : `report-${Date.now()}`,
+          condition: typeof report.condition === "string" ? report.condition.slice(0, 100) : "",
+          percentage: Number.isFinite(Number(report.percentage)) ? Math.max(0, Math.min(100, Number(report.percentage))) : null,
+          note: report.note.trim().slice(0, 5000),
+          createdAt: typeof report.createdAt === "string" ? report.createdAt : new Date().toISOString(),
+        });
+      }
+      const next = {
+        ...previous,
+        farmerUserId: req.user.userId,
+        deliveryStatus: deliveryStatus ?? previous.deliveryStatus ?? "PREPARING",
+        courierInfo: typeof courierInfo === "string" ? courierInfo.trim().slice(0, 200) : previous.courierInfo || "",
+        estimatedArrival: typeof estimatedArrival === "string" ? estimatedArrival.trim().slice(0, 100) : previous.estimatedArrival || "",
+        pickupSchedule: typeof pickupSchedule === "string" ? pickupSchedule.trim().slice(0, 100) : previous.pickupSchedule || "",
+        reports,
+        updatedAt: new Date().toISOString(),
+      };
+      if (index >= 0) updates[index] = next;
+      else updates.push(next);
+      await prisma.order.update({
+        where: { id: order.id },
+        data: {
+          farmerUpdates: updates,
+          ...(typeof pickupSchedule === "string"
+            ? { pickupSchedule: pickupSchedule.trim().slice(0, 100) || null }
+            : {}),
+        },
+      });
+      return res.json({ status: "OK", message: "Update pesanan berhasil disimpan", data: next });
+    } catch (error) {
+      console.error("Error menyimpan update pesanan petani:", error);
+      return res.status(500).json({ status: "ERROR", message: "Gagal menyimpan update pesanan" });
+    }
+  },
+);
+
+app.get(
   "/api/orders/my-orders",
   authenticateToken,
   authorizeRoles("CUSTOMER"),
@@ -1173,10 +1276,10 @@ app.get(
           items: {
             include: {
               product: {
-                select: {
-                  id: true,
-                  name: true,
-                  price: true,
+                include: {
+                  farmer: {
+                    select: { userId: true, farmName: true, location: true },
+                  },
                 },
               },
             },

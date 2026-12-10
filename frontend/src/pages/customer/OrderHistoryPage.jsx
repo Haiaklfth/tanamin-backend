@@ -54,14 +54,11 @@ import {
   getFarmLocation,
 } from '../../utils/locationSync';
 import {
-  DELIVERY_TRACKING_STORAGE_KEY,
-  DELIVERY_TRACKING_UPDATED_EVENT,
   ORDER_FEES_STORAGE_KEY,
   ORDER_FEES_UPDATED_EVENT,
   ORDER_STATUS,
   ORDER_SYNC_UPDATED_EVENT,
   confirmOrderReceivedByCustomer,
-  getDeliveryTracking,
   getSyncedOrder,
   parseOrderShipping,
   markOrderPaymentReuploaded,
@@ -102,6 +99,12 @@ function getCompactDeliveryStageLabel(stage) {
   if (stage === 'ON_THE_WAY') return 'Status Antar: Sedang Diantar';
   if (stage === 'ARRIVED') return 'Status Antar: Pesanan Tiba';
   return 'Status Antar: Sedang Disiapkan';
+}
+
+function getFarmerUpdate(order) {
+  const updates = Array.isArray(order?.farmerUpdates) ? order.farmerUpdates : [];
+  const farmerUserId = order?.items?.[0]?.product?.farmer?.userId;
+  return updates.find((entry) => entry?.farmerUserId === farmerUserId) || updates[0] || null;
 }
 
 export default function OrderHistoryPage() {
@@ -255,7 +258,6 @@ export default function OrderHistoryPage() {
         event.key === GLOBAL_FARM_LOCATIONS_KEY ||
         event.key === GLOBAL_PRODUCT_FARMERS_KEY ||
         event.key === SYNCED_ORDERS_KEY ||
-        event.key === DELIVERY_TRACKING_STORAGE_KEY ||
         event.key === ORDER_FEES_STORAGE_KEY ||
         event.key === FARMER_CONTACTS_STORAGE_KEY
       ) {
@@ -265,7 +267,6 @@ export default function OrderHistoryPage() {
     window.addEventListener(MEDIA_UPDATED_EVENT, bump);
     window.addEventListener(LOCATION_UPDATED_EVENT, bump);
     window.addEventListener(ORDER_SYNC_UPDATED_EVENT, bump);
-    window.addEventListener(DELIVERY_TRACKING_UPDATED_EVENT, bump);
     window.addEventListener(ORDER_FEES_UPDATED_EVENT, bump);
     window.addEventListener(WHATSAPP_CONTACTS_UPDATED_EVENT, bump);
     window.addEventListener('storage', onStorage);
@@ -273,7 +274,6 @@ export default function OrderHistoryPage() {
       window.removeEventListener(MEDIA_UPDATED_EVENT, bump);
       window.removeEventListener(LOCATION_UPDATED_EVENT, bump);
       window.removeEventListener(ORDER_SYNC_UPDATED_EVENT, bump);
-      window.removeEventListener(DELIVERY_TRACKING_UPDATED_EVENT, bump);
       window.removeEventListener(ORDER_FEES_UPDATED_EVENT, bump);
       window.removeEventListener(WHATSAPP_CONTACTS_UPDATED_EVENT, bump);
       window.removeEventListener('storage', onStorage);
@@ -423,8 +423,8 @@ export default function OrderHistoryPage() {
       isLocallyCompleted,
     );
     const orderShipping = parseOrderShipping(syncedMeta?.shippingAddress || confirmTargetOrder.shippingAddress);
-    const tracking = getDeliveryTracking(orderId);
-    const deliveryArrived = orderShipping.method === 'DELIVERY' && tracking?.stage === 'ARRIVED';
+    const tracking = getFarmerUpdate(confirmTargetOrder);
+    const deliveryArrived = orderShipping.method === 'DELIVERY' && tracking?.deliveryStatus === 'ARRIVED';
     const alreadyCompleted = currentState.orderStatus === ORDER_STATUS.COMPLETED;
     if (!currentState.canConfirmReceived && !deliveryArrived && !alreadyCompleted) {
       setConfirmTargetOrder(null);
@@ -681,10 +681,10 @@ export default function OrderHistoryPage() {
             const orderStatusInfo = state.orderBadge;
             const paymentStatusInfo = state.paymentBadge;
             const needsPaymentUpload = state.needsPaymentUpload;
-            const deliveryInfo = parseOrderShipping(syncedMeta?.shippingAddress || order.shippingAddress);
+            const deliveryInfo = parseOrderShipping(order.shippingAddress || syncedMeta?.shippingAddress);
             const isDelivery = deliveryInfo.method === 'DELIVERY';
             const financials = resolveOrderFinancials(order, syncedMeta);
-            const deliveryTracking = getDeliveryTracking(order.id);
+            const deliveryTracking = getFarmerUpdate(order);
             const isOrderCompleted =
               state.orderStatus === ORDER_STATUS.COMPLETED;
             const canConfirmReceived =
@@ -692,7 +692,7 @@ export default function OrderHistoryPage() {
               (state.canConfirmReceived ||
                 (isDelivery &&
                   state.paymentStatus === 'APPROVED' &&
-                  deliveryTracking?.stage === 'ARRIVED'));
+                  deliveryTracking?.deliveryStatus === 'ARRIVED'));
             const deliveryMapsUrl = deliveryInfo.mapsUrl || buildGoogleMapsDirectionsUrl({
               address: deliveryInfo.address,
               latitude: deliveryInfo.latitude,
@@ -870,7 +870,7 @@ export default function OrderHistoryPage() {
                       !isOrderCompleted && (
                         <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#1E4D2B]/20 bg-[#EBF2EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E4D2B]">
                           <Truck className="h-3 w-3 shrink-0" />
-                          {getCompactDeliveryStageLabel(deliveryTracking?.stage)}
+                          {getCompactDeliveryStageLabel(deliveryTracking?.deliveryStatus)}
                         </span>
                       )}
                   </div>
@@ -1062,7 +1062,7 @@ export default function OrderHistoryPage() {
                               stage={
                                 isOrderCompleted
                                   ? 'COMPLETED'
-                                  : deliveryTracking?.stage || 'PREPARING'
+                                  : deliveryTracking?.deliveryStatus || 'PREPARING'
                               }
                               orderStatus={state.orderStatus}
                               isCompleted={isOrderCompleted}
@@ -1084,12 +1084,12 @@ export default function OrderHistoryPage() {
                           <p className="mt-0.5 text-[#18221B]/85">
                             {pickupAddressDisplay}
                           </p>
-                          {syncedMeta?.pickupSchedule && (
+                          {(deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta?.pickupSchedule) && (
                             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#1E4D2B]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E4D2B] tabular-nums">
                               <Clock className="h-3 w-3 shrink-0" />
                               Rencana Ambil:{' '}
                               {new Date(
-                                syncedMeta.pickupSchedule,
+                                deliveryTracking?.pickupSchedule || order.pickupSchedule || syncedMeta.pickupSchedule,
                               ).toLocaleString('id-ID', {
                                 day: 'numeric',
                                 month: 'short',
@@ -1099,6 +1099,14 @@ export default function OrderHistoryPage() {
                               })}
                             </p>
                           )}
+                        </div>
+                      )}
+
+                      {deliveryTracking?.reports?.[0]?.note && (
+                        <div className="rounded-xl border border-[#1E4D2B]/15 bg-[#EBF2EC]/70 p-3.5 text-xs text-[#18221B]">
+                          <p className="font-bold text-[#1E4D2B]">Laporan Terbaru Petani</p>
+                          <p className="mt-1">{deliveryTracking.reports[0].condition}{deliveryTracking.reports[0].percentage != null ? ` · ${deliveryTracking.reports[0].percentage}%` : ''}</p>
+                          <p className="mt-1 leading-relaxed">{deliveryTracking.reports[0].note}</p>
                         </div>
                       )}
 
